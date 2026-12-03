@@ -232,7 +232,11 @@ jobs:
   integration-tests:
     name: Integration Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -255,6 +259,15 @@ jobs:
           az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -276,6 +289,12 @@ jobs:
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
+
       - name: Run Integration Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
@@ -289,7 +308,11 @@ jobs:
   upgrade-tests:
     name: Upgrade Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -314,6 +337,15 @@ jobs:
           az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -335,6 +367,12 @@ jobs:
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
+
       - name: Run Upgrade Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
@@ -349,7 +387,11 @@ jobs:
     name: Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -378,6 +420,15 @@ jobs:
           az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -399,6 +450,12 @@ jobs:
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
@@ -415,7 +472,11 @@ jobs:
     name: Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -453,6 +514,15 @@ jobs:
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
 
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -492,6 +562,12 @@ jobs:
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.nginx-private-registry-url }}" \
@@ -509,7 +585,11 @@ jobs:
     name: Metrics Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -538,6 +618,15 @@ jobs:
           az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -559,6 +648,12 @@ jobs:
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
@@ -575,7 +670,11 @@ jobs:
     name: Metrics Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: >-
+      ${{ fromJSON(
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) &&
+        '{"labels":"ubuntu-24.04-amd64"}' || '{"labels":"ubuntu-26.04"}'
+      ) }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -612,6 +711,15 @@ jobs:
           az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
           keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
           secrets-filter: 'artifactory'
+      - name: Get Loki URL from Azure Key Vault
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')) }}
+        uses: ./.github/actions/az-sync
+        with:
+          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
+          keyvault: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secrets-filter: 'loki-url'
       - name: Configure Go Proxy
         uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -648,6 +756,12 @@ jobs:
 
       - name: Create Results Directory
         run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
+      - name: Start Promtail
+        if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))) }}
+        uses: ./.github/actions/start-promtail
+        with:
+          loki_url: ${{ env['loki-url'] }}
 
       - name: Run Integration Tests
         run: |
