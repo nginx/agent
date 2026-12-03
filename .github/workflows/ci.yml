@@ -105,8 +105,8 @@ jobs:
     name: Vulnerability Scan
     uses: ./.github/workflows/vulncheck.yml
     permissions:
-      contents: read
-      pull-requests: read
+      contents: write # required by vulncheck.yml action 'remediate' job
+      pull-requests: write # required by vulncheck.yml action 'remediate' job
       security-events: write # for reporting vulnerabilities via code-scanning API
     with:
       # Use PR head SHA for pull requests (supports PRs from forks).
