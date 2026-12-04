@@ -61,20 +61,19 @@ jobs:
           ref: ${{ inputs.releaseBranch }}
 
       - name: Get Secrets from Azure Key Vault
-        uses: ./.github/actions/az-sync
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
-          az_client_id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
-          az_tenant_id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          az_subscription_id: ${{ secrets.AZ_SUBSCRIPTION_ID }}
-          keyvault: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secrets-filter: 'nginx-pkg'
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-pkg-certificate, nginx-pkg-key"
 
       - name: Download Packages
         run:
           |
           echo "Checking Packages in ${{inputs.pkgRepo}}/nginx-agent"
-          echo "${{ env.nginx-pkg-certificate }}" > pubtest.crt
-          echo "${{ env.nginx-pkg-key }}" > pubtest.key
+          echo "$NGINX_PKG_CERTIFICATE" > pubtest.crt
+          echo "$NGINX_PKG_KEY" > pubtest.key
 
           DL=1 PKG_REPO=${{inputs.pkgRepo}} \
           CERT=pubtest.crt KEY=pubtest.key \
