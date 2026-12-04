@@ -8,9 +8,9 @@ runs:
       id: configure-goproxy
       shell: bash
       run: |
-        if [[ -z "${{ env.artifactory-user }}" ]] || \
-        [[ -z "${{ env.artifactory-token }}" ]] || \
-        [[ -z "${{ env.artifactory-url-dev }}" ]] || \
+        if [[ -z "${{ env.ARTIFACTORY_USER }}" ]] || \
+        [[ -z "${{ env.ARTIFACTORY_TOKEN }}" ]] || \
+        [[ -z "${{ env.ARTIFACTORY_URL_DEV }}" ]] || \
         [[ "${{ github.event.pull_request.head.repo.fork }}" == 'true' ]] ||
         [[ "${{ startsWith(github.head_ref, 'renovate/')}}" == 'true' ]] ||
         [[ "${{ startsWith(github.head_ref, 'dependabot-')}}" == 'true' ]] ; then
