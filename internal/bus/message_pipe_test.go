@@ -105,6 +105,24 @@ func TestMessagePipe_DeRegister(t *testing.T) {
 	plugin.AssertExpectations(t)
 }
 
+func TestMessagePipe_DeRegisterStopsMessages(t *testing.T) {
+	plugin := new(testPlugin)
+	plugin.On("Close").Times(1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	messagePipe := NewMessagePipe(100, types.AgentConfig())
+	require.NoError(t, messagePipe.Register(10, []Plugin{plugin}))
+	require.NoError(t, messagePipe.DeRegister(ctx, []string{plugin.Info().Name}))
+
+	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 1})
+	time.Sleep(10 * time.Millisecond) // handlers run asynchronously
+
+	plugin.AssertNotCalled(t, "Process")
+	plugin.AssertExpectations(t)
+}
+
 func TestMessagePipe_IsPluginRegistered(t *testing.T) {
 	plugin := new(testPlugin)
 	plugin.On("Init").Times(1)
