@@ -225,8 +225,9 @@ exporters:
 {{- if ne .Exporters.PrometheusExporter nil }}
   prometheus:
     endpoint: "{{ .Exporters.PrometheusExporter.Server.Host -}}:{{- .Exporters.PrometheusExporter.Server.Port }}"
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included:
+        - "*"
 {{- end }}
 {{- if ne .Exporters.Debug nil }}
   debug:
