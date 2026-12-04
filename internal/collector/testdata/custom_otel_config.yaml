@@ -1,8 +1,9 @@
 exporters:
   prometheus:
     endpoint: "127.0.0.1:5643"
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included:
+        - "*"
 
 service:
   pipelines:
