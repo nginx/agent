@@ -78,7 +78,7 @@ jobs:
           # Disable errexit so govulncheck's non-zero exit doesn't abort the
           # script before EXIT is captured and outputs are written.
           set +e
-          govulncheck ./...
+          govulncheck -test ./...
           EXIT=$?
           set -e
 
@@ -86,7 +86,7 @@ jobs:
             echo "has-vulns=true" >> $GITHUB_OUTPUT
             # JSON run for structured module/version data used by downstream steps.
             # -format json always exits 0, so it is safe after restoring set -e.
-            govulncheck -format json ./... > govulncheck.json 2>/dev/null || true
+            govulncheck -test -format json ./... > govulncheck.json 2>/dev/null || true
             VULN_COUNT=$(jq -r 'select(.finding != null) | .finding.osv' govulncheck.json \
               | sort -u | wc -l | tr -d ' ')
             echo "vuln-count=$VULN_COUNT" >> $GITHUB_OUTPUT
@@ -266,11 +266,11 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          govulncheck ./...
+          govulncheck -test ./...
           EXIT=$?
           set -e
           if [ "$EXIT" -ne 0 ]; then
-            REMAINING=$(govulncheck -format json ./... 2>/dev/null \
+            REMAINING=$(govulncheck -test -format json ./... 2>/dev/null \
               | jq -r 'select(.finding != null) | .finding.osv' | sort -u | wc -l | tr -d ' ')
             echo "::warning::${REMAINING} vulnerability/vulnerabilities remain after update. Manual review required."
           else
