@@ -1,101 +1,36 @@
 ---
 name: nginx-agent-add-feature
-description: 'Step-by-step checklists for adding configuration options, feature flags, MPI gRPC protobuf RPCs/messages, MessagePipe topics/plugins, and NGINX Plus API actions in NGINX Agent v3.'
+description: 'Checklists for adding config/env options, MPI gRPC protobuf RPCs/messages, MessagePipe topics/plugins, and NGINX Plus API actions in NGINX Agent v3.'
 ---
 
 # Adding Features to NGINX Agent
 
-## 1. Adding a Configuration Option or Feature Flag
+Multi-layer implementation order: `.proto` + `buf generate` -> `pkg/` & `internal/config/` -> `internal/model/` & `datasource/` -> services/operators + `go generate` fakes -> `bus`/`plugin` -> `catalog/` Weaver -> tests -> `make lint && make format`.
 
-Configuration is managed via Cobra + Viper (`internal/config/`) with `KeyDelimiter = "_"` and environment prefix `NGINX_AGENT`.
+## 1. Config Option or Feature Flag (`internal/config/`)
 
-### Checklist
+1. *(If feature gate)* Add constant in `pkg/config/features.go` and `DefaultFeatures()` in `defaults.go`.
+2. Add Viper key in `flags.go` (`pre(ParentKey) + "my_option"` -- `KeyDelimiter = "_"` auto-binds `NGINX_AGENT_<UPPER_KEY>`) and default `DefMyOption` in `defaults.go`.
+3. Add struct field in `types.go` with `tagalign` order (`json`, `yaml`, `yml`, `toml`, `mapstructure`, `binding`, `validate`).
+4. Register flag/default in `registerFlags()` (`config.go` -- unregistered `NGINX_AGENT_*` vars trigger deprecation warnings in `checkDeprecatedEnvVars()`) and resolve/validate in `ResolveConfig()` (use `ValidateFilePath()` for paths).
+5. *(If remote-configurable)* Map in `mapper.go` (`FromAgentRemoteConfigProto` / `ToAgentConfigProto`).
+6. Update `nginx-agent.conf` (commented), `test/types/config.go` (`AgentConfig()`), and `config_test.go` / `mapper_test.go`.
 
-1. **Feature gate (if introducing a toggleable feature)**:
-   - Add the constant in `pkg/config/features.go` (public package) and include it in `DefaultFeatures()` in `internal/config/defaults.go` if enabled by default.
-2. **Key constant**:
-   - Define the hierarchical Viper key in `internal/config/flags.go` using `pre(ParentKey) + "my_option"`.
-   - Because `KeyDelimiter` is `_`, Viper automatically binds `NGINX_AGENT_<UPPERCASE_KEY>` and validates env vars against `viperInstance.AllKeys()` in `checkDeprecatedEnvVars()`.
-3. **Default value**:
-   - Add `DefMyOption` in `internal/config/defaults.go`.
-4. **Struct definition**:
-   - Add the field to the corresponding struct in `internal/config/types.go` with aligned struct tags (`json`, `yaml`, `mapstructure` -- enforced by `tagalign` in `.golangci.yml`).
-5. **Flag registration & resolution**:
-   - Register the Cobra/pflag and Viper default in `registerFlags()` in `internal/config/config.go`.
-   - Read and validate it in `ResolveConfig()` (or its sub-resolvers such as `client()`, `collector()`, `command()`, `watchers()`).
-6. **Remote config proto mapping (if management-plane configurable)**:
-   - Update `FromAgentRemoteConfigProto()` / `ToAgentConfigProto()` in `internal/config/mapper.go` (and `api/grpc/mpi/v1/` if new proto fields are needed).
-7. **Sample config & test fixtures**:
-   - Document commented defaults in `nginx-agent.conf` if user-facing.
-   - Update `test/types/config.go` (`AgentConfig()`) if unit tests require the new default populated.
-   - Add numbered table-driven tests in `internal/config/config_test.go` and `mapper_test.go` covering YAML file, CLI flag, `NGINX_AGENT_*` env override, and invalid input rejection.
+## 2. MPI gRPC Message or RPC (`api/grpc/mpi/v1/`)
 
-### Gotchas
+1. Edit `command.proto`, `common.proto`, or `files.proto` with `buf/validate/validate.proto` (`[(buf.validate.field)...]`). Never reuse/renumber tags (`reserved N;`).
+2. Run `cd api/grpc && go run github.com/bufbuild/buf/cmd/buf@v1.30.1 generate` (updates `*.pb*.go` and `docs/proto/protos.md`), plus `go generate ./api/grpc/mpi/v1/...` if service RPCs changed.
+3. Update builders in `internal/datasource/proto/` and `test/protos/`. Always use `GetField()` getters (`protogetter`).
+4. Handle in `CommandPlugin.handleManagementPlaneRequest()` (`internal/command/command_plugin.go`): enforce `IsFeatureEnabled(...)` and block mutating requests when `commandServerType == model.Auxiliary`.
+5. Update `test/mock/grpc/` if covered by integration tests.
 
-- `checkDeprecatedEnvVars()` logs a warning for any `NGINX_AGENT_*` env var not registered in Viper before `Execute()` -- always register defaults/flags in `registerFlags()`.
-- File/directory path options must be validated with `ValidateFilePath()` (`regexInvalidPath` blocks `..`, `*`, whitespace, and control chars).
-- Keep `tagalign` order: `json`, `yaml`, `yml`, `toml`, `mapstructure`, `binding`, `validate`.
+## 3. Bus Topic, Watcher, or Plugin
 
----
+- **Topic**: Add constant in `internal/bus/topics.go` -> add to `Subscriptions()` and `Process()` -> preserve `ctx` (`logger.ServerTypeContextKey`, `correlation_id`) and filter `logger.ServerType(ctx)` when plane-scoped -> update `Test<Plugin>_Subscriptions`.
+- **Plugin/Watcher**: Implement all 6 `bus.Plugin` methods (`var _ bus.Plugin = (*MyPlugin)(nil)`); guard `agentConfig` with a mutex (`Reconfigure()` runs concurrently with `Process()`); cancel and `WaitGroup.Wait()` all goroutines in `Close(ctx)` (`goleak`); wire in `internal/plugin/plugin_manager.go` (`LoadPlugins()`); generate `counterfeiter` fakes (`go generate ./...`).
 
-## 2. Adding or Extending an MPI gRPC Message / RPC
+## 4. NGINX Plus HTTP API Action (`internal/nginx/`)
 
-`api/grpc/mpi/v1` is a **public contract** shared with NGINX One Console and NGINX Gateway Fabric.
-
-### Checklist
-
-1. **Edit `.proto` schema**:
-   - Update `command.proto`, `common.proto`, or `files.proto` under `api/grpc/mpi/v1/`.
-   - Add `buf/validate/validate.proto` constraints (`[(buf.validate.field)...]`) on untrusted fields.
-   - Never reuse or renumber existing field tags; reserve removed tags (`reserved 14;`).
-2. **Regenerate protobuf code & docs**:
-   ```bash
-   cd api/grpc && go run github.com/bufbuild/buf/cmd/buf@v1.30.1 generate
-   ```
-   Confirm `*.pb.go`, `*_grpc.pb.go`, `*.pb.validate.go`, and `docs/proto/protos.md` are updated.
-3. **Regenerate gRPC client/stream fakes (if service RPCs changed)**:
-   ```bash
-   go generate ./api/grpc/mpi/v1/...
-   ```
-4. **Update proto helpers & test builders**:
-   - Update conversion helpers in `internal/datasource/proto/` and test fixture builders in `test/protos/`.
-   - Always read proto fields with getter methods (`req.GetMyField()`), never direct struct field access (`protogetter` linter).
-5. **Wire `CommandService` & `CommandPlugin`**:
-   - Inbound requests from `Subscribe`: handle the new `ManagementPlaneRequest` `oneof` branch in `CommandPlugin.handleManagementPlaneRequest()` (`internal/command/command_plugin.go`).
-   - Enforce feature gates (`agentConfig.IsFeatureEnabled(...)`) and reject mutating requests when `cp.commandServerType == model.Auxiliary`.
-6. **Update mock management plane**:
-   - Update `test/mock/grpc/` if integration tests exercise the new RPC/request type.
-
----
-
-## 3. Adding a Bus Topic, Watcher, or Plugin
-
-### Adding a Topic
-
-1. Add the constant in `internal/bus/topics.go` (`kebab-case` value).
-2. Add the topic to `Subscriptions()` on each subscribing `bus.Plugin` and handle it in `Process(ctx, msg)`.
-3. If the message belongs to a specific management plane (`Command` vs `Auxiliary`), preserve `ctx` metadata (`logger.ServerTypeContextKey` and `correlation_id`) when calling `messagePipe.Process(ctx, ...)` and filter on `logger.ServerType(ctx)` in `Process()`.
-4. Update `Test<Plugin>_Subscriptions` unit tests for every modified plugin.
-
-### Adding a Plugin or Watcher
-
-1. Implement all 6 methods of `bus.Plugin` (`Init`, `Close`, `Info`, `Process`, `Subscriptions`, `Reconfigure`) and assert interface compliance with `var _ bus.Plugin = (*MyPlugin)(nil)`.
-2. Protect `agentConfig` reads/writes with a `sync.Mutex` or `sync.RWMutex` because `MessagePipe.Reconfigure()` mutates plugin config concurrently with `Process()`.
-3. Track every background goroutine spawned in `Init()` with a `context.CancelFunc` + `sync.WaitGroup`, and block on `wg.Wait()` inside `Close(ctx)` so `goleak` tests pass.
-4. Register the plugin in `LoadPlugins()` in `internal/plugin/plugin_manager.go` (or wire a new sub-watcher into `internal/watcher/watcher_plugin.go`).
-5. Add `//counterfeiter:generate` + `//go:generate` for new service/operator interfaces and run `go generate ./...`.
-
----
-
-## 4. Adding an NGINX Plus HTTP API Action
-
-NGINX Plus live API actions (`internal/nginx/nginx_plus_actions.go`) use `github.com/nginx/nginx-plus-go-client/v3`.
-
-### Checklist
-
-1. Add the action message and `NGINXPlusAction` `oneof` entry in `api/grpc/mpi/v1/command.proto` and run `buf generate`.
-2. Confirm `CommandPlugin` gates `APIActionRequest` behind `pkgConfig.FeatureAPIAction` and primary `model.Command` server type.
-3. Add a `case` in `NginxPlugin.handleNginxPlusActionRequest()` (`internal/nginx/nginx_plugin.go`) -- keep the existing instance existence check and `mpi.InstanceMeta_INSTANCE_TYPE_NGINX_PLUS` guard before dispatching.
-4. Implement `Handle<Action>Request` on `APIAction` in `internal/nginx/nginx_plus_actions.go` and the underlying client call on `NginxService` (`internal/nginx/nginx_service.go`).
-5. Regenerate `nginxfakes` via `go generate ./internal/nginx/...`.
-6. Add unit tests in `internal/nginx/nginx_plugin_test.go` and `nginx_service_test.go` (covering Plus success, OSS rejection, missing instance, and client error) and extend `test/integration/managementplane/api_actions_test.go` if applicable.
+1. Add message + `NGINXPlusAction` `oneof` in `api/grpc/mpi/v1/command.proto` and run `buf generate`.
+2. Add `case` in `NginxPlugin.handleNginxPlusActionRequest()` (`nginx_plugin.go`) **after** the existing nil-instance and `INSTANCE_TYPE_NGINX_PLUS` guards (`CommandPlugin` already gates `FeatureAPIAction` + `model.Command`).
+3. Implement handler in `nginx_plus_actions.go` (`APIAction`) and client method in `nginx_service.go` (`nginx-plus-go-client/v3`), run `go generate ./internal/nginx/...`, and test Plus success + OSS rejection.
