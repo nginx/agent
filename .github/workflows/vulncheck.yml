@@ -5,7 +5,7 @@ on:
       target-branch:
         description: 'Target branch to run govulncheck against'
         type: string
-        required: true
+        required: false
         default: 'main'
       auto-remediate:
         description: 'Open a PR updating modules when flagged vulnerabilities are found'
@@ -32,6 +32,7 @@ jobs:
     name: Vulnerability Check
     runs-on: ubuntu-26.04
     permissions:
+      contents: read         # for checking out code and reading go.mod via GitHub API
       pull-requests: read    # for checking open PRs that may already fix vulnerabilities
       security-events: write # for reporting vulnerabilities via code-scanning API
     env:
@@ -57,7 +58,7 @@ jobs:
           echo "Reading from go.mod"
           GO_VERSION=$(grep -E "^toolchain " go.mod | awk -F' ' '{print $2}' | tr -d 'go')
           echo "Found $GO_VERSION"
-          echo "go-version="$GO_VERSION"" >> $GITHUB_OUTPUT
+          echo "go-version=$GO_VERSION" >> $GITHUB_OUTPUT
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -327,7 +328,7 @@ jobs:
           This PR was opened automatically by the [vulncheck workflow](../actions/workflows/vulncheck.yml) after \`govulncheck\` detected **${VULN_COUNT} reachable vulnerability/vulnerabilities**.
 
           ### Changes
-          - \`go.mod\` and \`go.sum\` updated via \`go get -u ./...\` and \`go mod tidy\`.
+          - \`go.mod\` and \`go.sum\` updated for flagged vulnerable modules via \`go get\` and \`go mod tidy\`.
 
           ### Verification
           - Vulnerabilities before update: **${VULN_COUNT}**
