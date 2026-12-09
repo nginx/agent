@@ -1,6 +1,6 @@
 # NGINX Agent Architecture
 
-NGINX Agent is a small Go program that runs alongside NGINX on a host or inside a container. It keeps a management server (such as NGINX One Console) up to date on your NGINX instances, applies configuration changes safely, and sends performance metrics and security logs.
+NGINX Agent is a small Go program that runs alongside NGINX on a host or inside a container. It keeps a management server up to date on your NGINX instances, applies configuration changes safely, and sends performance metrics and security logs.
 
 ## How the pieces fit together
 

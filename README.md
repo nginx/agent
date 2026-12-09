@@ -6,7 +6,7 @@
 
 # F5 NGINX Agent
 
-F5 NGINX Agent is a lightweight companion service that runs alongside NGINX (OSS or Plus) on a host or inside a container. It gives a central management server (such as [NGINX One Console](https://www.f5.com/trials/nginx-one)) a safe, automated way to manage and monitor your NGINX instances:
+F5 NGINX Agent is a lightweight companion service that runs alongside NGINX (OSS or Plus) on a host or inside a container. It gives a management server a safe, automated way to manage and monitor your NGINX instances:
 
 - **Instance discovery & health** - Finds running NGINX, NGINX Plus, and NGINX App Protect processes and reports their status and health.
 - **Safe remote config updates** - Writes updated config files only inside allowed directories, tests them with `nginx -t`, reloads NGINX, checks error logs, and automatically rolls back if anything fails.
@@ -17,7 +17,7 @@ F5 NGINX Agent is a lightweight companion service that runs alongside NGINX (OSS
 
 ```mermaid
 flowchart LR
-    MP["Management Server<br/>(e.g. NGINX One Console)"]
+    MP["Management Server<br/>(gRPC control plane)"]
     Metrics["Metrics / Logs Backend<br/>(OTLP or Prometheus)"]
 
     subgraph Machine["Host or Container"]
@@ -44,7 +44,7 @@ For the full picture of how the internal plugins, message bus, watchers, config 
 NGINX Agent is used both standalone and as a building block across the NGINX open-source ecosystem:
 
 - **[NGINX](https://github.com/nginx/nginx) (OSS & Plus)** - Runs alongside standalone NGINX instances on VMs, bare metal, or containers for remote config management, health checks, and telemetry.
-- **[NGINX Gateway Fabric (NGF)](https://github.com/nginx/nginx-gateway-fabric)** - Runs inside each NGF data-plane pod. The NGF control plane pushes NGINX configs and Plus API actions to the agent over its gRPC API (`api/grpc/mpi/v1`), while an optional read-only `auxiliary_command` connection can report visibility and metrics to NGINX One Console.
+- **[NGINX Gateway Fabric (NGF)](https://github.com/nginx/nginx-gateway-fabric)** - Runs inside each NGF data-plane pod. The NGF control plane pushes NGINX configs and Plus API actions to the agent over its gRPC API (`api/grpc/mpi/v1`), while an optional read-only `auxiliary_command` connection can report visibility and metrics to a secondary management server.
 - **[NGINX Ingress Controller (NIC)](https://github.com/nginx/kubernetes-ingress)** - Shipped in NIC images and optionally started (`-agent`) alongside NGINX to report instance status, configuration, and metrics to a management server while Kubernetes stays in charge of Ingress configuration.
 - **Related NGINX Go libraries** - Under the hood, NGINX Agent builds on [nginx-plus-go-client](https://github.com/nginx/nginx-plus-go-client) (NGINX Plus API) and [nginx-prometheus-exporter](https://github.com/nginx/nginx-prometheus-exporter) (`stub_status` scraping), and exposes reusable helpers under [`pkg/`](pkg/) and [`api/grpc/`](api/grpc/) for other Go control planes.
 
@@ -80,10 +80,10 @@ allowed_directories:
 
 command:
   server:
-    host: "agent.connect.nginx.com"
+    host: "<management-server-host>"
     port: 443
   auth:
-    token: "<your-data-plane-key>"
+    token: "<your-auth-token>"
   tls:
     skip_verify: false
 ```
