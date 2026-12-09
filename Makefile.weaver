@@ -4,7 +4,8 @@
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
 # From where to resolve the containers (e.g. "otel/weaver").
-CONTAINER_REPOSITORY=docker.io
+DOCKER_REGISTRY ?= docker.io
+CONTAINER_REPOSITORY ?= $(DOCKER_REGISTRY)
 
 # Per container overrides for the repository resolution.
 WEAVER_CONTAINER_REPOSITORY=$(CONTAINER_REPOSITORY)

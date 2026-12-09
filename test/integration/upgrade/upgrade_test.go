@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const (
@@ -236,7 +237,7 @@ func upgradeAgent(ctx context.Context, tb testing.TB, testContainer testcontaine
 
 	start := time.Now()
 
-	exitCode, cmdOut, err := testContainer.Exec(ctx, upgradeCmd)
+	exitCode, cmdOut, err := testContainer.Exec(ctx, upgradeCmd, tcexec.WithEnv(helpers.ProxyExecEnv()))
 	require.NoError(tb, err)
 
 	stdoutStderr, err := io.ReadAll(cmdOut)

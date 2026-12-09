@@ -30,13 +30,12 @@ permissions:
 jobs:
   vulncheck:
     name: Vulnerability Check
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || startsWith(github.head_ref, 'dependabot-') || startsWith(github.head_ref, 'renovate/')) && 'ubuntu-26.04' || vars.AGENT_RUNNER || 'ubuntu-26.04' }}
     permissions:
       contents: read         # for checking out code and reading go.mod via GitHub API
       pull-requests: read    # for checking open PRs that may already fix vulnerabilities
       security-events: write # for reporting vulnerabilities via code-scanning API
-    env:
-      GOPROXY: "https://proxy.golang.org,direct"
+      id-token: write        # for OIDC authentication
     outputs:
       has-vulns: ${{ steps.govulncheck.outputs.has-vulns }}
       vuln-count: ${{ steps.govulncheck.outputs.vuln-count }}
@@ -51,6 +50,38 @@ jobs:
           # Use inputs.target-branch which can be a branch name or SHA.
           # Falls back to github.ref_name or 'main' if not provided.
           ref: ${{ inputs.target-branch || github.ref_name || 'main' }}
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get Artifactory URL from Azure Key Vault
+        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secret-names: "artifactory-url-dev"
+      - name: Get Artifactory credentials from Azure Key Vault
+        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
+
+      - name: Require Artifactory
+        uses: ./.github/actions/require-artifactory
+        with:
+          required: ${{ vars.ARTIFACTORY_REQUIRED }}
+          go-repo: ${{ vars.GO_REPO }}
+
+      - name: Configure Go Proxy
+        uses: ./.github/actions/configure-goproxy
+        with:
+          go-repo: ${{ vars.GO_REPO }}
 
       - name: Check Go version
         id: get-go-version
@@ -220,12 +251,11 @@ jobs:
       inputs.auto-remediate == true &&
       needs.vulncheck.outputs.has-vulns == 'true' &&
       needs.vulncheck.outputs.already-covered != 'true'
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || startsWith(github.head_ref, 'dependabot-') || startsWith(github.head_ref, 'renovate/')) && 'ubuntu-26.04' || vars.AGENT_RUNNER || 'ubuntu-26.04' }}
     permissions:
       contents: write
       pull-requests: write
-    env:
-      GOPROXY: "https://proxy.golang.org,direct"
+      id-token: write # for OIDC authentication
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -233,6 +263,38 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
           ref: ${{ inputs.target-branch || github.ref_name || 'main' }}
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get Artifactory URL from Azure Key Vault
+        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
+          secret-names: "artifactory-url-dev"
+      - name: Get Artifactory credentials from Azure Key Vault
+        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
+
+      - name: Require Artifactory
+        uses: ./.github/actions/require-artifactory
+        with:
+          required: ${{ vars.ARTIFACTORY_REQUIRED }}
+          go-repo: ${{ vars.GO_REPO }}
+
+      - name: Configure Go Proxy
+        uses: ./.github/actions/configure-goproxy
+        with:
+          go-repo: ${{ vars.GO_REPO }}
 
       - name: Check Go version
         id: get-go-version

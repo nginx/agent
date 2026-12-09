@@ -15,6 +15,8 @@ jobs:
       contents: write        # required for the remediation job to push a branch
       pull-requests: write   # required for the remediation job to open a PR
       security-events: write # for reporting vulnerabilities via code-scanning API
+      id-token: write        # for OIDC authentication
+    secrets: inherit
     with:
       target-branch: 'main'
       auto-remediate: true   # nightly runs automatically open a fix PR when vulns are found
@@ -26,5 +28,7 @@ jobs:
       contents: write        # required by vulncheck.yml 'remediate' job
       pull-requests: write   # required by vulncheck.yml 'remediate' job
       security-events: write # for reporting vulnerabilities via code-scanning API
+      id-token: write        # for OIDC authentication
+    secrets: inherit
     with:
       target-branch: 'dev-v2'

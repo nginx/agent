@@ -1,24 +1,44 @@
 name: configure-goproxy
 author: s.breen
-description: Sets the current Go module proxy based on the presence of a private proxy URL in environment variables.
+description: Point Go at Artifactory when credentials and settings are present, otherwise at the public Go proxy.
+inputs:
+  go-repo:
+    description: Artifactory Go remote repo key (e.g. go-remote), from vars.GO_REPO
+    required: false
+    default: ''
 runs:
-  using: 'composite'
+  using: composite
   steps:
     - name: Configure Go Proxy
-      id: configure-goproxy
       shell: bash
+      env:
+        AF_USER: ${{ env.ARTIFACTORY_USER }}
+        AF_TOKEN: ${{ env.ARTIFACTORY_TOKEN }}
+        AF_URL: ${{ env.ARTIFACTORY_URL_DEV }}
+        AF_GO_REPO: ${{ inputs.go-repo }}
+        UNTRUSTED: ${{ github.event.pull_request.head.repo.fork || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot-') }}
       run: |
-        if [[ -z "${{ env.ARTIFACTORY_USER }}" ]] || \
-        [[ -z "${{ env.ARTIFACTORY_TOKEN }}" ]] || \
-        [[ -z "${{ env.ARTIFACTORY_URL_DEV }}" ]] || \
-        [[ "${{ github.event.pull_request.head.repo.fork }}" == 'true' ]] ||
-        [[ "${{ startsWith(github.head_ref, 'renovate/')}}" == 'true' ]] ||
-        [[ "${{ startsWith(github.head_ref, 'dependabot-')}}" == 'true' ]] ; then
-          echo "No Artifactory secrets available - using direct GOPROXY"
-          GOPROXY_VALUE="proxy.golang.org,direct"
-        else
-          echo "No Artifactory secrets available - using direct GOPROXY"
-          GOPROXY_VALUE="proxy.golang.org,direct"
-        fi
-        echo "GOPROXY=${GOPROXY_VALUE}" >> $GITHUB_ENV
+        AF_HOST="${AF_URL#*://}"
+        AF_HOST="${AF_HOST%%/*}"
+        AF_HOST="${AF_HOST%/}"
 
+        if [[ "$UNTRUSTED" == "true" ]]; then
+          echo "Fork or bot PR - using public Go proxy"
+          echo "GOPROXY=https://proxy.golang.org,direct" >> "$GITHUB_ENV"
+          exit 0
+        fi
+        if [[ -z "$AF_USER" || -z "$AF_TOKEN" || -z "$AF_HOST" || -z "$AF_GO_REPO" ]]; then
+          echo "Artifactory not configured - using public Go proxy"
+          echo "GOPROXY=https://proxy.golang.org,direct" >> "$GITHUB_ENV"
+          exit 0
+        fi
+        echo "::add-mask::$AF_TOKEN"
+        umask 077
+        # Overwrite, not append, so stale tokens don't persist on shared runners.
+        printf 'machine %s\nlogin %s\npassword %s\n' "$AF_HOST" "$AF_USER" "$AF_TOKEN" > "$HOME/.netrc"
+        GO_REPO_URL="https://${AF_HOST}/artifactory/api/go/${AF_GO_REPO}"
+        echo "GOPROXY=${GO_REPO_URL}" >> "$GITHUB_ENV"
+        # Fetch checksums through Artifactory; the sum.golang.org key still verifies them.
+        echo "GOSUMDB=sum.golang.org ${GO_REPO_URL}/sumdb/sum.golang.org" >> "$GITHUB_ENV"
+        echo "Using Artifactory Go proxy: ${GO_REPO_URL}"
+        echo "Using Artifactory Go checksum DB: ${GO_REPO_URL}/sumdb/sum.golang.org"

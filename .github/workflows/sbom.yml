@@ -18,7 +18,7 @@ permissions:
 jobs:
   generate-sbom:
     name: Create SBOM Document for Agent Go binary
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.AGENT_RUNNER || 'ubuntu-26.04' }}
     if: ${{ !github.event.pull_request.head.repo.fork }}
     permissions:
       id-token: write # for OIDC authentication
@@ -29,6 +29,9 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
 
       - name: Download nginx-agent binary artifacts
         if: ${{ inputs.runId != '' }}
