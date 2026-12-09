@@ -10,6 +10,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcLog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
@@ -27,10 +29,54 @@ func logContainer(ctx context.Context, tb testing.TB, name string, container tes
 	tb.Logf("======================== Logging %s Container Logs ========================", name)
 	logReader, err := container.Logs(ctx)
 	require.NoError(tb, err)
+	defer logReader.Close()
 
 	buf, err := io.ReadAll(logReader)
 	require.NoError(tb, err)
 	tb.Log(string(buf))
+}
+
+// startContainerFromDockerfile builds and starts a container, emitting Docker build logs only on failure.
+func startContainerFromDockerfile(
+	ctx context.Context,
+	tb testing.TB,
+	req testcontainers.ContainerRequest,
+) testcontainers.Container {
+	tb.Helper()
+
+	var buildLog bytes.Buffer
+	req.FromDockerfile.BuildLogWriter = &buildLog
+
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: req,
+		Started:          true,
+		Logger:           tcLog.TestLogger(tb),
+	})
+	testcontainers.CleanupContainer(tb, container)
+	if err != nil && buildLog.Len() > 0 {
+		tb.Log("======================== Logging Docker Build Logs ========================")
+		tb.Log(buildLog.String())
+	}
+	require.NoError(tb, err)
+
+	return container
+}
+
+func matchingLogLines(logs, substr string) []string {
+	var matches []string
+	for line := range strings.SplitSeq(logs, "\n") {
+		if strings.Contains(line, substr) {
+			matches = append(matches, line)
+		}
+	}
+
+	return matches
+}
+
+func assertLogNotContains(tb testing.TB, logs, substr, msg string) {
+	tb.Helper()
+
+	assert.Empty(tb, matchingLogLines(logs, substr), msg)
 }
 
 const (
@@ -123,10 +169,9 @@ func StartContainer(
 	}
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Context:       dockerContextPath,
-			Dockerfile:    dockerfilePath,
-			KeepImage:     false,
-			PrintBuildLog: true,
+			Context:    dockerContextPath,
+			Dockerfile: dockerfilePath,
+			KeepImage:  false,
 			BuildArgs: map[string]*string{
 				packageNameKey:            ToPtr(packageName),
 				packagesRepoKey:           ToPtr(packageRepo),
@@ -156,14 +201,7 @@ func StartContainer(
 		Env:   env,
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(tb, container)
-	require.NoError(tb, err)
-
-	return container
+	return startContainerFromDockerfile(ctx, tb, req)
 }
 
 func StartAgentlessContainer(
@@ -185,10 +223,9 @@ func StartAgentlessContainer(
 
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Context:       dockerContextPath,
-			Dockerfile:    dockerfilePath,
-			KeepImage:     false,
-			PrintBuildLog: true,
+			Context:    dockerContextPath,
+			Dockerfile: dockerfilePath,
+			KeepImage:  false,
 			BuildArgs: map[string]*string{
 				packageNameKey:            ToPtr(packageName),
 				packagesRepoKey:           ToPtr(packageRepo),
@@ -215,14 +252,7 @@ func StartAgentlessContainer(
 		},
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(tb, container)
-	require.NoError(tb, err)
-
-	return container
+	return startContainerFromDockerfile(ctx, tb, req)
 }
 
 func StartNginxLessContainer(
@@ -246,10 +276,9 @@ func StartNginxLessContainer(
 
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Context:       dockerContextPath,
-			Dockerfile:    dockerfilePath,
-			KeepImage:     false,
-			PrintBuildLog: true,
+			Context:    dockerContextPath,
+			Dockerfile: dockerfilePath,
+			KeepImage:  false,
 			BuildArgs: map[string]*string{
 				packageNameKey:            ToPtr(packageName),
 				packagesRepoKey:           ToPtr(packageRepo),
@@ -284,14 +313,7 @@ func StartNginxLessContainer(
 		},
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(tb, container)
-	require.NoError(tb, err)
-
-	return container
+	return startContainerFromDockerfile(ctx, tb, req)
 }
 
 func StartMockManagementPlaneGrpcContainer(
@@ -303,10 +325,9 @@ func StartMockManagementPlaneGrpcContainer(
 
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Context:       dockerContextPath,
-			Dockerfile:    "./test/mock/grpc/Dockerfile",
-			KeepImage:     false,
-			PrintBuildLog: true,
+			Context:    dockerContextPath,
+			Dockerfile: "./test/mock/grpc/Dockerfile",
+			KeepImage:  false,
 		},
 		ExposedPorts: []string{"9092/tcp", "9093/tcp"},
 		Networks: []string{
@@ -323,14 +344,7 @@ func StartMockManagementPlaneGrpcContainer(
 		),
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(tb, container)
-	require.NoError(tb, err)
-
-	return container
+	return startContainerFromDockerfile(ctx, tb, req)
 }
 
 func StartAuxiliaryMockManagementPlaneGrpcContainer(ctx context.Context, tb testing.TB,
@@ -339,10 +353,9 @@ func StartAuxiliaryMockManagementPlaneGrpcContainer(ctx context.Context, tb test
 	tb.Helper()
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Context:       dockerContextPath,
-			Dockerfile:    "./test/integration/auxiliarycommandserver/Dockerfile",
-			KeepImage:     false,
-			PrintBuildLog: true,
+			Context:    dockerContextPath,
+			Dockerfile: "./test/integration/auxiliarycommandserver/Dockerfile",
+			KeepImage:  false,
 		},
 		ExposedPorts: []string{"9095/tcp", "9096/tcp"},
 		Networks: []string{
@@ -359,14 +372,7 @@ func StartAuxiliaryMockManagementPlaneGrpcContainer(ctx context.Context, tb test
 		),
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(tb, container)
-	require.NoError(tb, err)
-
-	return container
+	return startContainerFromDockerfile(ctx, tb, req)
 }
 
 func StartMockCollectorStack(ctx context.Context, tb testing.TB,
@@ -374,38 +380,32 @@ func StartMockCollectorStack(ctx context.Context, tb testing.TB,
 ) *MockCollectorContainers {
 	tb.Helper()
 
-	otel, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			FromDockerfile: testcontainers.FromDockerfile{
-				Context:       dockerContextPath,
-				Dockerfile:    "./test/mock/collector/mock-collector/Dockerfile",
-				KeepImage:     false,
-				PrintBuildLog: true,
-			},
-			ExposedPorts: []string{"4317/tcp", "9090/tcp", "9775/tcp"},
-			Networks:     []string{containerNetwork.Name},
-			NetworkAliases: map[string][]string{
-				containerNetwork.Name: {
-					"otel-collector",
-				},
-			},
-			Files: []testcontainers.ContainerFile{
-				{
-					HostFilePath:      "../../mock/collector/otel-collector.yaml",
-					ContainerFilePath: "/etc/otel-collector.yaml",
-					FileMode:          configFilePermissions,
-				},
-			},
-			WaitingFor: wait.ForAll(
-				wait.ForLog("Everything is ready. Begin running and processing data."),
-				wait.ForMappedPort("4317/tcp"),
-				wait.ForMappedPort("9775/tcp"),
-			),
+	otel := startContainerFromDockerfile(ctx, tb, testcontainers.ContainerRequest{
+		FromDockerfile: testcontainers.FromDockerfile{
+			Context:    dockerContextPath,
+			Dockerfile: "./test/mock/collector/mock-collector/Dockerfile",
+			KeepImage:  false,
 		},
-		Started: true,
+		ExposedPorts: []string{"4317/tcp", "9090/tcp", "9775/tcp"},
+		Networks:     []string{containerNetwork.Name},
+		NetworkAliases: map[string][]string{
+			containerNetwork.Name: {
+				"otel-collector",
+			},
+		},
+		Files: []testcontainers.ContainerFile{
+			{
+				HostFilePath:      "../../mock/collector/otel-collector.yaml",
+				ContainerFilePath: "/etc/otel-collector.yaml",
+				FileMode:          configFilePermissions,
+			},
+		},
+		WaitingFor: wait.ForAll(
+			wait.ForLog("Everything is ready. Begin running and processing data."),
+			wait.ForMappedPort("4317/tcp"),
+			wait.ForMappedPort("9775/tcp"),
+		),
 	})
-	testcontainers.CleanupContainer(tb, otel)
-	require.NoError(tb, err)
 
 	prometheus, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -428,6 +428,7 @@ func StartMockCollectorStack(ctx context.Context, tb testing.TB,
 			WaitingFor: wait.ForHTTP("/-/ready").WithPort("9090/tcp"),
 		},
 		Started: true,
+		Logger:  tcLog.TestLogger(tb),
 	})
 	testcontainers.CleanupContainer(tb, prometheus)
 	require.NoError(tb, err)
@@ -442,7 +443,7 @@ func ToPtr[T any](value T) *T {
 	return &value
 }
 
-// LogAndTerminateContainers logs container output and asserts log invariants.
+// LogAndTerminateContainers asserts agent log invariants and dumps container logs on failure.
 // Termination is handled by [testcontainers.CleanupContainer] registered at container startup.
 //
 //nolint:revive // expectNoErrorsInLogs flag is required
@@ -458,18 +459,24 @@ func LogAndTerminateContainers(
 
 	logReader, err := agentContainer.Logs(ctx)
 	require.NoError(tb, err)
+	defer logReader.Close()
 
 	buf, err := io.ReadAll(logReader)
 	require.NoError(tb, err)
 	logs := string(buf)
 
-	tb.Log("======================== Logging Agent Container Logs ========================")
-	tb.Log(logs)
-	assert.NotContains(tb, logs, "manifest file is empty",
+	assertLogNotContains(tb, logs, "manifest file is empty",
 		"Error reading manifest file found in agent log")
 	if expectNoErrorsInLogs {
-		assert.NotContains(tb, logs, "level=ERROR", "agent log file contains logs at error level")
+		assertLogNotContains(tb, logs, "level=ERROR", "agent log file contains logs at error level")
 	}
+
+	if !tb.Failed() {
+		return
+	}
+
+	tb.Log("======================== Logging Agent Container Logs ========================")
+	tb.Log(logs)
 
 	if mockManagementPlaneContainer != nil {
 		logContainer(ctx, tb, "Mock Management", mockManagementPlaneContainer)
@@ -480,22 +487,29 @@ func LogAndTerminateContainers(
 	}
 }
 
-// LogAndTerminateStack logs container output for the full collector stack.
+// LogAndTerminateStack dumps container output for the full collector stack on failure.
 // Termination is handled by [testcontainers.CleanupContainer] registered at container startup.
 func LogAndTerminateStack(ctx context.Context, tb testing.TB,
 	containers *MockCollectorContainers,
 ) {
 	tb.Helper()
 
-	for name, container := range map[string]testcontainers.Container{
-		"Agent":          containers.Agent,
-		"Otel Collector": containers.Otel,
-		"Prometheus":     containers.Prometheus,
+	if !tb.Failed() {
+		return
+	}
+
+	for _, entry := range []struct {
+		container testcontainers.Container
+		name      string
+	}{
+		{containers.Agent, "Agent"},
+		{containers.Otel, "Otel Collector"},
+		{containers.Prometheus, "Prometheus"},
 	} {
-		if container != nil {
-			logContainer(ctx, tb, name, container)
+		if entry.container != nil {
+			logContainer(ctx, tb, entry.name, entry.container)
 		} else {
-			tb.Logf("Skipping log collection for %s: container is nil", name)
+			tb.Logf("Skipping log collection for %s: container is nil", entry.name)
 		}
 	}
 }
