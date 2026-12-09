@@ -1,129 +1,80 @@
-# Config Apply Flowchart
+# Config Apply
+
+When the primary management server pushes a new NGINX configuration, NGINX Agent applies it safely in stages: it pauses local watchers, backs up existing files, writes the new files, tests them with `nginx -t`, reloads NGINX, and watches the error logs before reporting success. If anything goes wrong after files are touched, it [rolls back automatically](config_apply_rollback.md).
+
+> Read-only auxiliary management servers cannot trigger a config apply, and requests are rejected if the `configuration` [feature flag](../features/features.md) is disabled.
+
+## How plugins coordinate
+
+The `CommandPlugin` receives the gRPC request and broadcasts it on the message bus. Two plugins react:
+
+- **`WatcherPlugin`** pauses file and instance watching so the agent does not mistake its own file writes for local user edits.
+- **`NginxPlugin`** owns both file updates (`FileManagerService`) and NGINX validation/reloading (`NginxService`). When finished, it clears backup files, tells `WatcherPlugin` to resume (`EnableWatchersTopic`), and sends the final status back through `CommandPlugin`.
 
 ```mermaid
-flowchart TB
-    0["Start"] --> 2["Receive Config Apply Request"]
-    2 --> 3{"File in allowed directory list?"}
-    3 -- No --> 4["Send Data Plane Response <br> COMMAND_STATUS_FAILURE"]
-    3 -- Yes --> 5["Determine File Actions"]
-    4 --> 6["Clear File Cache"]
-    6 --> 1["End"]
-    5 --> 7{"Error Determining File Actions?"}
-    7 -- Yes --> 4
-    7 -- No --> 8["File Action Write, Add, Delete"]
-    8 --> 10{"File Changes ?"}
-    10 -- Yes --> 11{"Error Performing File Actions?"}
-    10 -- No --> 12["Send Data Plane Response <br> COMMAND_STATUS_OK"]
-    11 -- Yes --> 13["Send Data Plane Response <br> COMMAND_STATUS_ERROR"]
-    11 -- No --> 15["Validate NGINX Config"]
-    15 --> 16{"Validate Config Command Error?"}
-    16 -- Yes --> 17["Send Data Plane Response <br> COMMAND_STATUS_ERROR"]
-    17 --> 22[<a href='https://github.com/nginx/agent/blob/v3/docs/architecture/config_apply_rollback.md'>Rollback Config</a>]
-    16 -- No --> 18["Reload Nginx"]
-    18 --> 19{"Reload NGINX Command Error?"}
-    19 -- Yes --> 17
-    19 -- No --> 20["Monitor Logs"]
-    20 --> 21{"Monitor Logs Error or Errors found?"}
-    21 -- Yes --> 17
-    21 -- No --> 12
-    13 --> 22
-    22 --> 1
-    12 --> 1
-    style 4 fill:#BBDEFB,color:#000000
-    style 12 fill:#BBDEFB,color:#000000
-    style 13 fill:#BBDEFB,color:#000000
-    style 17 fill:#BBDEFB,color:#000000
-    style 22 fill:#E1BEE7,color:#000000
+sequenceDiagram
+    participant Cmd as Command Plugin
+    participant Bus as Message Bus
+    participant Watch as Watcher Plugin
+    participant Nginx as NGINX Plugin
+    participant Files as File Manager Service
+    participant Svc as NGINX Service
 
+    Cmd ->> Bus: ConfigApplyRequestTopic
+    Bus ->> Watch: ConfigApplyRequestTopic
+    Watch ->> Watch: Pause file & instance watchers
+    Bus ->> Nginx: ConfigApplyRequestTopic
+
+    Nginx ->>+ Files: ConfigApply(request)
+    Files ->> Files: Check allowed directories & permissions
+    Files ->> Files: Determine actions (Add, Update, Delete, External)
+    Files ->> Files: Back up old files, download & move new files, update manifest
+    Files -->>- Nginx: writeStatus, error
+
+    alt No changes needed
+        Nginx ->> Files: ClearCache()
+        Nginx ->> Bus: EnableWatchersTopic
+        Bus ->> Watch: Resume watchers
+        Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_OK)
+        Bus ->> Cmd: Send response to management server
+    else Early error (before writing files)
+        Nginx ->> Files: ClearCache()
+        Nginx ->> Bus: EnableWatchersTopic
+        Bus ->> Watch: Resume watchers
+        Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_FAILURE)
+        Bus ->> Cmd: Send response to management server
+    else File write error (rollback required)
+        Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_ERROR)
+        Bus ->> Cmd: Send error status
+        Nginx ->> Files: Rollback(instanceID)
+        Nginx ->> Files: ClearCache()
+        Nginx ->> Bus: EnableWatchersTopic
+        Bus ->> Watch: Resume watchers
+        Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_FAILURE)
+        Bus ->> Cmd: Send failure status
+    else Files written cleanly
+        Nginx ->>+ Svc: ApplyConfig(instanceID)
+        Svc ->> Svc: Parse config for error log paths
+        Svc ->> Svc: Validate with nginx -t
+        Svc ->> Svc: Reload NGINX, wait for workers, tail error logs
+        Svc -->>- Nginx: configContext, error
+
+        alt Reload succeeded
+            Nginx ->> Files: UpdateCurrentFilesOnDisk(referenced=true)
+            Nginx ->> Files: ClearCache()
+            Nginx ->> Bus: EnableWatchersTopic (with configContext)
+            Bus ->> Watch: Resume watchers & update cached context
+            Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_OK)
+            Bus ->> Cmd: Send success status
+        else Validation, reload, or log check failed
+            Nginx ->> Bus: DataPlaneResponseTopic (COMMAND_STATUS_ERROR)
+            Bus ->> Cmd: Send error status
+            Note over Nginx,Svc: Continues in Config Apply Rollback flow
+        end
+    end
 ```
 
-# Config Apply Sequence Diagram
-```mermaid
-    sequenceDiagram
-    Command Plugin -) Message Bus: ConfigApplyRequestTopic
-    Message Bus -)+ Watcher Plugin: ConfigApplyRequestTopic
-    Watcher Plugin ->> Watcher Plugin: FileWatcherService.SetEnabled(false)
-    Message Bus -)+ Nginx Plugin: ConfigApplyRequestTopic
-    Nginx Plugin ->>+ File Manager Service: ConfigApply(ctx, configApplyRequest)
-    File Manager Service ->> File Manager Service: checkAllowedDirectory(checkFiles)
-    File Manager Service ->> File Manager Service: DetermineFileActions(currentFilesOnDisk, modifiedFiles)
-    File Manager Service ->> File Manager Service: executeFileActions(ctx)
-    File Manager Service ->> File Operator: Write()
-    File Operator -->> File Manager Service: error
-    File Manager Service -->>- Nginx Plugin: writeStatus, error
-    alt no file changes
-        rect rgb(66, 129, 164)
-            Nginx Plugin -) Message Bus: ConfigApplySuccessfulTopic
-            Message Bus -) Watcher Plugin: ConfigApplySuccessfulTopic
-            Watcher Plugin ->> Watcher Plugin: FileWatcherService.SetEnabled(true)
+## Related docs
 
-            Message Bus -) Nginx Plugin: ConfigApplySuccessfulTopic
-            Nginx Plugin ->> Nginx Plugin: ClearCache()
-            Nginx Plugin -) Message Bus: DataPlaneResponseTopic Command_Status_OK
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_OK
-        end
-        else has error
-        rect rgb(166, 128, 140)
-            Nginx Plugin -) Message Bus: ConfigApplyCompleteTopic
-            Message Bus -) Watcher Plugin: ConfigApplyCompleteTopic
-            Watcher Plugin ->> Watcher Plugin: FileWatcherService.SetEnabled(true)
-            Message Bus -) Nginx Plugin: ConfigApplyCompleteTopic
-            Nginx Plugin ->> Nginx Plugin: ClearCache()
-            Nginx Plugin -) Message Bus: DataPlaneResponseTopic Command_Status_FAILURE
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_FAILURE
-        end
-         else rollback required
-        rect rgb(144, 143, 217)
-            Nginx Plugin -) Message Bus: DataPlaneResponseTopic Command_Status_ERROR
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_ERROR
-            Nginx Plugin ->> File Manager Service: Rollback(ctx, instanceID)
-            Nginx Plugin -) Message Bus: ConfigApplyCompleteTopic
-            Message Bus -) Watcher Plugin: ConfigApplyCompleteTopic
-            Watcher Plugin ->> Watcher Plugin: FileWatcherService.SetEnabled(true)
-            Message Bus -) Nginx Plugin: ConfigApplyCompleteTopic
-            Nginx Plugin ->> Nginx Plugin: ClearCache()
-            Nginx Plugin -) Message Bus: DataPlaneResponseTopic Command_Status_FAILURE
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_FAILURE
-        end
-    else no error
-        rect rgb(66, 129, 164)
-            Nginx Plugin -)- Message Bus: WriteConfigSuccessfulTopic
-        end
-    end
-    Message Bus -)+ Resource Plugin: WriteConfigSuccessfulTopic
-    Resource Plugin ->>+ Resource Service: ApplyConfig(ctx, instanceID)
-    Resource Service ->>+ Instance Operator: Validate(ctx, instance)
-    Instance Operator ->> Instance Operator: validateConfigCheckResponse()
-    Instance Operator -->>- Resource Service: error
-    Resource Service ->>+ Instance Operator: Reload(ctx, instance)
-    loop monitorLogs()
-        Instance Operator ->>+ Log Tailer Operator: Tail(ctx, errorLog, errorChannel)
-        loop Tail()
-            Log Tailer Operator ->>- Log Tailer Operator: doesLogLineContainError(line)
-            Log Tailer Operator -->> Instance Operator: error
-        end
-    end
-    Instance Operator -->>- Resource Service: error
-    Resource Service -->>- Resource Plugin: error
-    alt no error
-        rect rgb(66, 129, 164)
-            Resource Plugin -) Message Bus: ConfigApplySuccessfulTopic
-            Message Bus -)+ Nginx Plugin: ConfigApplySuccessfulTopic
-            Nginx Plugin ->>- Nginx Plugin: clearCache()
-            Nginx Plugin -) Message Bus: DataPlaneResponseTopic Command_Status_OK
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_OK
-            Message Bus -)+ Watcher Plugin: ConfigApplySuccessfulTopic
-            Watcher Plugin ->>- Watcher Plugin: Reparse Config
-            Watcher Plugin ->> Watcher Plugin: FileWatcherService.SetEnabled(true)
-        end
-    else error
-        rect rgb(146, 144, 199)
-            Resource Plugin -) Message Bus: ConfigApplyFailedTopic
-            Resource Plugin -)- Message Bus: DataPlaneResponseTopic Command_Status_ERROR
-            Message Bus -) Command Plugin: DataPlaneResponseTopic Command_Status_ERROR
-            Message Bus -)+ Nginx Plugin: ConfigApplyFailedTopic
-            Nginx Plugin ->>- File Manager Service: Rollback(ctx, instanceID)
-        end
-    end
-
-```
+- [Config Apply Rollback](config_apply_rollback.md)
+- [Config Apply States](config_apply_state.md)
