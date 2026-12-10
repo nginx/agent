@@ -96,6 +96,11 @@ func (s *AuxiliaryTestSuite) TestAuxiliary_Test2_Reconnection() {
 
 	currentID := utils.VerifyConnection(s.T(), 2, utils.AuxiliaryMockManagementPlaneAPIAddress)
 	s.Equal(originalID, currentID)
+
+	// Wait for post-reconnection file sync so its response does not race with the next test.
+	auxResponses := utils.ManagementPlaneResponses(s.T(), 1, utils.AuxiliaryMockManagementPlaneAPIAddress)
+	s.Equal(mpi.CommandResponse_COMMAND_STATUS_OK, auxResponses[0].GetCommandResponse().GetStatus())
+	s.Equal("Successfully updated all files", auxResponses[0].GetCommandResponse().GetMessage())
 	slog.Info("finished auxiliary command server reconnection test")
 }
 
