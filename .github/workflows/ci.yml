@@ -28,8 +28,6 @@ permissions:
 env:
   NFPM_VERSION: 'v2.35.3'
   GOPROXY: "proxy.golang.org,direct"
-  NGINX_OSS_REGISTRY: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}
-  NGINX_PRIVATE_REGISTRY: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY }}
 
 jobs:
   cache-dependencies:
@@ -395,7 +393,7 @@ jobs:
           path: build
 
       - name: Sync Staging Registry Credentials
-        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
@@ -404,10 +402,10 @@ jobs:
           secret-names: "nginx-pkg-jwt"
 
       - name: Login to Staging Docker Registry
-        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_OSS_REGISTRY }}
+          registry: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
@@ -416,7 +414,7 @@ jobs:
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_OSS_REGISTRY }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
           make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
@@ -480,7 +478,7 @@ jobs:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-pkg-jwt"
+          secret-names: "nginx-private-registry-url, nginx-pkg-jwt"
 
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -491,7 +489,7 @@ jobs:
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_PRIVATE_REGISTRY }}
+          registry: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
@@ -500,7 +498,7 @@ jobs:
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT='${{ env.NGINX_PKG_JWT }}' \
@@ -559,7 +557,7 @@ jobs:
           path: build
 
       - name: Sync Staging Registry Credentials
-        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
@@ -568,10 +566,10 @@ jobs:
           secret-names: "nginx-pkg-jwt"
 
       - name: Login to Staging Docker Registry
-        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_OSS_REGISTRY }}
+          registry: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
@@ -580,7 +578,7 @@ jobs:
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_OSS_REGISTRY }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
           make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
@@ -647,12 +645,12 @@ jobs:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-pkg-jwt"
+          secret-names: "nginx-private-registry-url, nginx-pkg-jwt"
 
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_PRIVATE_REGISTRY }}
+          registry: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
@@ -661,7 +659,7 @@ jobs:
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT="${{ env.NGINX_PKG_JWT }}" \
