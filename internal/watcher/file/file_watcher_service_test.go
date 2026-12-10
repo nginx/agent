@@ -340,3 +340,58 @@ func TestFileWatcherService_handleEvent_nonRegularFile(t *testing.T) {
 
 	assert.True(t, fws.filesChanged.Load())
 }
+
+func TestFileWatcherService_Watch_CoalescesRapidEventsAfterIdle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tempDir := t.TempDir()
+	agentConfig := types.AgentConfig()
+	agentConfig.Watchers.FileWatcher.MonitoringFrequency = 100 * time.Millisecond
+	agentConfig.AllowedDirectories = []string{tempDir}
+
+	channel := make(chan FileUpdateMessage, 4)
+	fws := NewFileWatcherService(agentConfig)
+	go fws.Watch(ctx, channel)
+
+	require.Eventually(t, func() bool {
+		fws.mu.Lock()
+		defer fws.mu.Unlock()
+
+		return fws.watcher != nil
+	}, time.Second, 10*time.Millisecond)
+
+	fws.Update(ctx, &model.NginxConfigContext{
+		Includes: []string{filepath.Join(tempDir, "*.conf")},
+	})
+
+	// Drain initial watcher-add notification and sit idle across multiple ticks.
+	select {
+	case <-channel:
+	case <-time.After(time.Second):
+		t.Fatal("expected initial file update event")
+	}
+	time.Sleep(250 * time.Millisecond)
+
+	// Mimic CopyFileToContainer: create/truncate, write, and chmod in rapid succession.
+	target := filepath.Join(tempDir, "nginx.conf")
+	f, err := os.Create(target)
+	require.NoError(t, err)
+	_, err = f.WriteString("events {}\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, os.Chmod(target, 0o666))
+
+	select {
+	case <-channel:
+	case <-time.After(time.Second):
+		t.Fatal("expected coalesced file update event")
+	}
+
+	// No second duplicate notification should fire on the following tick.
+	select {
+	case msg := <-channel:
+		t.Fatalf("unexpected duplicate file update event: %+v", msg)
+	case <-time.After(250 * time.Millisecond):
+	}
+}
