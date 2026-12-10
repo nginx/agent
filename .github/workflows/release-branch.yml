@@ -205,6 +205,7 @@ jobs:
     runs-on: ubuntu-22.04-amd64
     needs: [vars,release-draft,tag-release]
     permissions:
+      contents: read # Needed to checkout repository
       id-token: write # Needed to get a token to upload packages to NGINX repo
     steps:
       - name: Checkout Repository
@@ -300,6 +301,7 @@ jobs:
     runs-on: ubuntu-26.04
     needs: [vars,tag-release]
     permissions:
+      contents: read # Needed to checkout repository
       pull-requests: write # Needed to create pull request back into main branch
     steps:
       - name: Checkout Repository

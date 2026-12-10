@@ -27,6 +27,7 @@ jobs:
     name: Cache Dependencies
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     if: github.ref == 'refs/heads/main'
     steps:
@@ -70,6 +71,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,6 +117,7 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,6 +153,7 @@ jobs:
     name: Unit tests with race condition detection
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -180,6 +184,7 @@ jobs:
     name: Build Unsigned Snapshot
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,6 +234,7 @@ jobs:
     needs: build-unsigned-snapshot
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -285,6 +291,7 @@ jobs:
     needs: build-unsigned-snapshot
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -344,6 +351,7 @@ jobs:
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -409,6 +417,7 @@ jobs:
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -501,6 +510,7 @@ jobs:
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -566,6 +576,7 @@ jobs:
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read  # for checking out code and reading go.mod via GitHub API
       id-token: write # for OIDC authentication
     strategy:
       matrix:
