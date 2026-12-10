@@ -61,7 +61,8 @@ DATE    		= $(shell date +%F_%H-%M-%S)
 LDFLAGS 		= "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 DEBUG_LDFLAGS 	= "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 
-OSS_PACKAGES_REPO 	:= "packages.nginx.org"
+OSS_PACKAGES_REPO 	?= packages.nginx.org
+PLUS_PACKAGES_REPO 	?= pkgs.nginx.com
 PACKAGE_PREFIX 		:= nginx-agent
 PACKAGE_NAME 		:= $(PACKAGE_PREFIX)-$(shell echo $(VERSION) | tr -d 'v')-SNAPSHOT-$(COMMIT)
 
@@ -246,6 +247,7 @@ build-test-nginx-plus-and-nap-image:
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
@@ -257,6 +259,7 @@ build-test-plus-image:
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
@@ -288,6 +291,7 @@ build-rootless-plus-image: local-deb-package
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/rootless-entrypoint.sh
 	
@@ -352,6 +356,7 @@ load-test-image: ## Build performance load testing image
 		--no-cache -f ./test/docker/load/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg OSARCH=$(OSARCH) \
 		--build-arg GO_VERSION=$(GO_VERSION)
 

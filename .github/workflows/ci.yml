@@ -14,6 +14,13 @@ on:
     - opened
     - reopened
     - synchronize
+  workflow_dispatch:
+    inputs:
+      image_registry:
+        description: 'Override target container registry (defaults to repo variables)'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,11 +28,13 @@ permissions:
 env:
   NFPM_VERSION: 'v2.35.3'
   GOPROXY: "proxy.golang.org,direct"
+  NGINX_OSS_REGISTRY: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}
+  NGINX_PRIVATE_REGISTRY: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY }}
 
 jobs:
   cache-dependencies:
     name: Cache Dependencies
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     if: github.ref == 'refs/heads/main'
@@ -68,7 +77,7 @@ jobs:
 
   lint:
     name: Lint
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     steps:
@@ -113,7 +122,7 @@ jobs:
 
   unit-test:
     name: Unit Tests
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     steps:
@@ -148,7 +157,7 @@ jobs:
 
   race-condition-test:
     name: Unit tests with race condition detection
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     steps:
@@ -178,7 +187,7 @@ jobs:
 
   build-unsigned-snapshot:
     name: Build Unsigned Snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     steps:
@@ -227,7 +236,7 @@ jobs:
   integration-tests:
     name: Integration Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -283,7 +292,7 @@ jobs:
   upgrade-tests:
     name: Upgrade Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
@@ -342,23 +351,20 @@ jobs:
     name: Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          - image: "bookworm"
-            version: "stable"
+          # Floating tags track the latest NGINX stable/mainline and base OS releases.
+          - tag: "stable"
             release: "debian"
-          - image: "bookworm"
-            version: "mainline"
+          - tag: "mainline"
             release: "debian"
-          - image: "alpine"
-            version: "stable"
+          - tag: "stable-alpine"
             release: "alpine"
-          - image: "alpine"
-            version: "mainline"
+          - tag: "mainline-alpine"
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -388,51 +394,61 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Sync Staging Registry Credentials
+        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-pkg-jwt"
+
+      - name: Login to Staging Docker Registry
+        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.NGINX_OSS_REGISTRY }}
+          username: ${{ env.NGINX_PKG_JWT }}
+          password: "none"
+
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
-          TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
-          make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_OSS_REGISTRY }}" \
+          TAG="${{ matrix.container.tag }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
+          make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
 
   official-plus-image-integration-tests:
     name: Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-        - image: "alpine"
-          version: "3.22"
-          plus: "r35"
-          release: "alpine"
-          path: "/nginx-plus/agent"
-        - image: "alpine"
-          version: "3.21"
-          plus: "r34"
-          release: "alpine"
-          path: "/nginx-plus/agent"
-        - image: "debian"
-          version: "bookworm"
-          plus: "r35"
-          release: "debian"
-          path: "/nginx-plus/agent"
-        - image: "debian"
-          version: "bookworm"
-          plus: "r34"
-          release: "debian"
-          path: "/nginx-plus/agent"
+          # Bare OS tags track the latest NGINX Plus CR; r37.0-* tracks the current annual LTS.
+          - tag: "alpine"
+            release: "alpine"
+            path: "/nginx-plus/agent"
+          - tag: "r37.0-alpine"
+            release: "alpine"
+            path: "/nginx-plus/agent"
+          - tag: "debian"
+            release: "debian"
+            path: "/nginx-plus/agent"
+          - tag: "r37.0-debian"
+            release: "debian"
+            path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Get Secrets from Azure Key Vault
@@ -464,7 +480,7 @@ jobs:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-private-registry-url, nginx-pkg-jwt"
+          secret-names: "nginx-pkg-jwt"
 
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -475,47 +491,44 @@ jobs:
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_PRIVATE_REGISTRY_URL }}
+          registry: ${{ env.NGINX_PRIVATE_REGISTRY }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
-          TAG="${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY }}" \
+          TAG="${{ matrix.container.tag }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT='${{ env.NGINX_PKG_JWT }}' \
-            make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
+            make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
 
   oss-metrics-tests:
     name: Metrics Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          - image: "bookworm"
-            version: "stable"
+          # Floating tags track the latest NGINX stable/mainline and base OS releases.
+          - tag: "stable"
             release: "debian"
-          - image: "bookworm"
-            version: "mainline"
+          - tag: "mainline"
             release: "debian"
-          - image: "alpine"
-            version: "stable"
+          - tag: "stable-alpine"
             release: "alpine"
-          - image: "alpine"
-            version: "mainline"
+          - tag: "mainline-alpine"
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -545,49 +558,59 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Sync Staging Registry Credentials
+        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-pkg-jwt"
+
+      - name: Login to Staging Docker Registry
+        if: ${{ env.NGINX_OSS_REGISTRY != 'docker-registry.nginx.com' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.NGINX_OSS_REGISTRY }}
+          username: ${{ env.NGINX_PKG_JWT }}
+          password: "none"
+
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
-          TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
-          make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_OSS_REGISTRY }}" \
+          TAG="${{ matrix.container.tag }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
+          make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
 
   plus-metrics-tests:
     name: Metrics Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     permissions:
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          - image: "alpine"
-            version: "3.22"
-            plus: "r35"
+          # Bare OS tags track the latest NGINX Plus CR; r37.0-* tracks the current annual LTS.
+          - tag: "alpine"
             release: "alpine"
             path: "/nginx-plus/agent"
-          - image: "alpine"
-            version: "3.21"
-            plus: "r34"
+          - tag: "r37.0-alpine"
             release: "alpine"
             path: "/nginx-plus/agent"
-          - image: "debian"
-            version: "bookworm"
-            plus: "r35"
+          - tag: "debian"
             release: "debian"
             path: "/nginx-plus/agent"
-          - image: "debian"
-            version: "bookworm"
-            plus: "r34"
+          - tag: "r37.0-debian"
             release: "debian"
             path: "/nginx-plus/agent"
     steps:
@@ -624,34 +647,34 @@ jobs:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-private-registry-url, nginx-pkg-jwt"
+          secret-names: "nginx-pkg-jwt"
 
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.NGINX_PRIVATE_REGISTRY_URL }}
+          registry: ${{ env.NGINX_PRIVATE_REGISTRY }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
-          TAG="${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY }}" \
+          TAG="${{ matrix.container.tag }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT="${{ env.NGINX_PKG_JWT }}" \
-            make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
+            make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
 
   performance-tests:
     name: Performance Tests
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     needs: build-unsigned-snapshot
     permissions:
       id-token: write # for OIDC authentication
