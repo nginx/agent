@@ -6,6 +6,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 type testPlugin struct {
 	mock.Mock
+	name string
 }
 
 func (p *testPlugin) Init(_ context.Context, pipe MessagePipeInterface) error {
@@ -32,11 +34,19 @@ func (p *testPlugin) Process(_ context.Context, _ *Message) {
 }
 
 func (p *testPlugin) Close(_ context.Context) error {
-	p.Called()
+	args := p.Called()
+	if len(args) > 0 {
+		return args.Error(0)
+	}
+
 	return nil
 }
 
-func (*testPlugin) Info() *Info {
+func (p *testPlugin) Info() *Info {
+	if p.name != "" {
+		return &Info{p.name}
+	}
+
 	return &Info{"test"}
 }
 
@@ -109,18 +119,73 @@ func TestMessagePipe_DeRegisterStopsMessages(t *testing.T) {
 	plugin := new(testPlugin)
 	plugin.On("Close").Times(1)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	messagePipe := NewMessagePipe(100, types.AgentConfig())
 	require.NoError(t, messagePipe.Register(10, []Plugin{plugin}))
 	require.NoError(t, messagePipe.DeRegister(ctx, []string{plugin.Info().Name}))
 
 	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 1})
-	time.Sleep(10 * time.Millisecond) // handlers run asynchronously
+	messagePipe.closeBus(ctx)
 
 	plugin.AssertNotCalled(t, "Process")
 	plugin.AssertExpectations(t)
+}
+
+func TestMessagePipe_DeRegisterCloseErrorStillUnsubscribes(t *testing.T) {
+	closeErr := errors.New("close failed")
+	plugin := new(testPlugin)
+	plugin.On("Close").Return(closeErr).Times(1)
+
+	ctx := t.Context()
+
+	messagePipe := NewMessagePipe(100, types.AgentConfig())
+	require.NoError(t, messagePipe.Register(10, []Plugin{plugin}))
+	require.ErrorIs(t, messagePipe.DeRegister(ctx, []string{plugin.Info().Name}), closeErr)
+	assert.Empty(t, messagePipe.Plugins())
+
+	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 1})
+	messagePipe.closeBus(ctx)
+
+	plugin.AssertNotCalled(t, "Process")
+	plugin.AssertExpectations(t)
+}
+
+func TestMessagePipe_ReRegisterEndsPreviousSubscriptions(t *testing.T) {
+	plugin1 := &testPlugin{name: "plugin-1"}
+	plugin1.On("Process").Times(1)
+
+	plugin2 := &testPlugin{name: "plugin-2"}
+	plugin2.On("Process").Times(1)
+
+	ctx := t.Context()
+
+	messagePipe := NewMessagePipe(100, types.AgentConfig())
+	require.NoError(t, messagePipe.Register(10, []Plugin{plugin1}))
+	require.NoError(t, messagePipe.Register(10, []Plugin{plugin2}))
+
+	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 1})
+	messagePipe.closeBus(ctx)
+
+	plugin1.AssertExpectations(t)
+	plugin2.AssertExpectations(t)
+}
+
+func TestMessagePipe_PublishErrorAndNilBus(t *testing.T) {
+	ctx := t.Context()
+
+	messagePipe := NewMessagePipe(100, types.AgentConfig())
+	// Safe no-op before Register initializes p.bus.
+	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 1})
+	messagePipe.closeBus(ctx)
+
+	plugin := new(testPlugin)
+	require.NoError(t, messagePipe.Register(10, []Plugin{plugin}))
+	messagePipe.closeBus(ctx)
+
+	// Publishing after close hits ErrClosed and logs without panicking.
+	messagePipe.publish(ctx, &Message{Topic: "test.message", Data: 2})
+	plugin.AssertNotCalled(t, "Process")
 }
 
 func TestMessagePipe_IsPluginRegistered(t *testing.T) {

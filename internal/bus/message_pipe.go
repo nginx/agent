@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"reflect"
 	"sync"
+	"time"
 
 	mpi "github.com/nginx/agent/v3/api/grpc/mpi/v1"
 	"github.com/nginx/agent/v3/internal/config"
@@ -18,6 +19,8 @@ import (
 	messagebus "github.com/vardius/message-bus/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+const busDrainTimeout = 5 * time.Second
 
 type (
 	Payload interface{}
@@ -56,7 +59,7 @@ type (
 
 	MessagePipe struct {
 		agentConfig    *config.Config
-		bus            *messagebus.Bus[*MessageWithContext]
+		bus            *messagebus.Bus[MessageWithContext]
 		messageChannel chan *MessageWithContext
 		// unsubscribes holds the funcs returned by bus.Subscribe, keyed by plugin name
 		unsubscribes map[string][]func()
@@ -86,7 +89,7 @@ func (p *MessagePipe) Register(size int, plugins []Plugin) error {
 			unsubscribe()
 		}
 	}
-	p.bus = messagebus.New[*MessageWithContext](size)
+	p.bus = messagebus.New[MessageWithContext](size)
 	p.unsubscribes = make(map[string][]func())
 
 	pluginsRegistered := []string{}
@@ -94,7 +97,7 @@ func (p *MessagePipe) Register(size int, plugins []Plugin) error {
 	for _, plugin := range p.plugins {
 		name := plugin.Info().Name
 		for _, subscription := range plugin.Subscriptions() {
-			unsubscribe, err := p.bus.Subscribe(subscription, func(m *MessageWithContext) {
+			unsubscribe, err := p.bus.Subscribe(subscription, func(m MessageWithContext) {
 				plugin.Process(m.ctx, m.message)
 			})
 			if err != nil {
@@ -143,6 +146,8 @@ func (p *MessagePipe) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			p.closeBus(ctx)
+
 			p.pluginsMutex.Lock()
 			for _, r := range p.plugins {
 				r.Close(ctx)
@@ -252,8 +257,26 @@ func (p *MessagePipe) Reconfigure(ctx context.Context, agentConfig *mpi.AgentCon
 	}
 }
 
+func (p *MessagePipe) closeBus(ctx context.Context) {
+	if p.bus == nil {
+		return
+	}
+
+	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), busDrainTimeout)
+	defer cancel()
+
+	err := p.bus.Close(drainCtx)
+	if err != nil {
+		slog.ErrorContext(ctx, "Failed to close message bus", "error", err)
+	}
+}
+
 func (p *MessagePipe) publish(ctx context.Context, msg *Message) {
-	err := p.bus.Publish(ctx, msg.Topic, &MessageWithContext{ctx: ctx, message: msg})
+	if p.bus == nil {
+		return
+	}
+
+	err := p.bus.Publish(ctx, msg.Topic, MessageWithContext{ctx: ctx, message: msg})
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to publish message", "topic", msg.Topic, "error", err)
 	}
@@ -321,16 +344,13 @@ func (p *MessagePipe) unsubscribePlugin(ctx context.Context, index int, plugin P
 	if index != -1 {
 		p.plugins = append(p.plugins[:index], p.plugins[index+1:]...)
 
-		err := plugin.Close(ctx)
-		if err != nil {
-			return err
-		}
-
 		name := plugin.Info().Name
 		for _, unsubscribe := range p.unsubscribes[name] {
 			unsubscribe()
 		}
 		delete(p.unsubscribes, name)
+
+		return plugin.Close(ctx)
 	}
 
 	return nil
