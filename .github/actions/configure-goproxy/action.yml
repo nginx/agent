@@ -1,44 +1,80 @@
 name: configure-goproxy
 author: s.breen
-description: Point Go at Artifactory when credentials and settings are present, otherwise at the public Go proxy.
+description: >
+  Configure Go (GOPROXY, GOSUMDB, ~/.netrc) and optional container registries
+  (DOCKER_REGISTRY, UBI_REGISTRY) from Artifactory secrets fetched from Key
+  Vault. Fails fast if required configuration is missing.
 inputs:
-  go-repo:
-    description: Artifactory Go remote repo key (e.g. go-remote), from vars.GO_REPO
+  docker-repo:
+    description: Artifactory Docker Hub remote repo key (from secrets.ARTIFACTORY_DOCKER_REPO)
     required: false
     default: ''
+  ubi-repo:
+    description: Artifactory Red Hat UBI remote repo key (from secrets.ARTIFACTORY_UBI_REPO)
+    required: false
+    default: ''
+  require-docker:
+    description: "'true' to require docker-repo and ubi-repo"
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
-    - name: Configure Go Proxy
+    - name: Configure Artifactory Go proxy and registries
       shell: bash
       env:
         AF_USER: ${{ env.ARTIFACTORY_USER }}
         AF_TOKEN: ${{ env.ARTIFACTORY_TOKEN }}
-        AF_URL: ${{ env.ARTIFACTORY_URL_DEV }}
-        AF_GO_REPO: ${{ inputs.go-repo }}
-        UNTRUSTED: ${{ github.event.pull_request.head.repo.fork || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot-') }}
+        AF_GO_URL: ${{ env.ARTIFACTORY_GO_URL }}
+        DOCKER_REPO: ${{ inputs.docker-repo }}
+        UBI_REPO: ${{ inputs.ubi-repo }}
+        REQUIRE_DOCKER: ${{ inputs.require-docker }}
       run: |
-        AF_HOST="${AF_URL#*://}"
-        AF_HOST="${AF_HOST%%/*}"
-        AF_HOST="${AF_HOST%/}"
+        set -euo pipefail
+        GO_URL="${AF_GO_URL#https://}"
+        GO_URL="${GO_URL#http://}"
+        GO_URL="${GO_URL%/}"
+        AF_HOST="${GO_URL%%/*}"
 
-        if [[ "$UNTRUSTED" == "true" ]]; then
-          echo "Fork or bot PR - using public Go proxy"
-          echo "GOPROXY=https://proxy.golang.org,direct" >> "$GITHUB_ENV"
-          exit 0
+        missing=()
+        if [ -z "$AF_USER" ]; then missing+=("ARTIFACTORY_USER"); fi
+        if [ -z "$AF_TOKEN" ]; then missing+=("ARTIFACTORY_TOKEN"); fi
+        if [ -z "$AF_HOST" ] || [ "$AF_HOST" = "$GO_URL" ]; then missing+=("ARTIFACTORY_GO_URL"); fi
+        if [ "$REQUIRE_DOCKER" = "true" ]; then
+          if [ -z "$DOCKER_REPO" ]; then missing+=("ARTIFACTORY_DOCKER_REPO"); fi
+          if [ -z "$UBI_REPO" ]; then missing+=("ARTIFACTORY_UBI_REPO"); fi
         fi
-        if [[ -z "$AF_USER" || -z "$AF_TOKEN" || -z "$AF_HOST" || -z "$AF_GO_REPO" ]]; then
-          echo "Artifactory not configured - using public Go proxy"
-          echo "GOPROXY=https://proxy.golang.org,direct" >> "$GITHUB_ENV"
-          exit 0
+        if [ ${#missing[@]} -ne 0 ]; then
+          echo "::error::Artifactory NOT configured (${missing[*]})" >&2
+          exit 1
         fi
-        echo "::add-mask::$AF_TOKEN"
+
+        # get-from-vault masks the full secret string, not derived host/URL substrings.
+        echo "::add-mask::${AF_TOKEN}"
+        echo "::add-mask::${AF_HOST}"
+        echo "::add-mask::${GO_URL}"
+
         umask 077
         # Overwrite, not append, so stale tokens don't persist on shared runners.
         printf 'machine %s\nlogin %s\npassword %s\n' "$AF_HOST" "$AF_USER" "$AF_TOKEN" > "$HOME/.netrc"
-        GO_REPO_URL="https://${AF_HOST}/artifactory/api/go/${AF_GO_REPO}"
+
+        GO_REPO_URL="https://${GO_URL}"
         echo "GOPROXY=${GO_REPO_URL}" >> "$GITHUB_ENV"
         # Fetch checksums through Artifactory; the sum.golang.org key still verifies them.
         echo "GOSUMDB=sum.golang.org ${GO_REPO_URL}/sumdb/sum.golang.org" >> "$GITHUB_ENV"
-        echo "Using Artifactory Go proxy: ${GO_REPO_URL}"
-        echo "Using Artifactory Go checksum DB: ${GO_REPO_URL}/sumdb/sum.golang.org"
+        echo "Configured Artifactory Go proxy and checksum DB"
+
+        if [ -n "$DOCKER_REPO" ]; then
+          DOCKER_REG="${AF_HOST}/${DOCKER_REPO#/}"
+          echo "::add-mask::${DOCKER_REG}"
+          echo "DOCKER_REGISTRY=${DOCKER_REG}" >> "$GITHUB_ENV"
+          echo "DOCKER_REGISTRY_HOST=${AF_HOST}" >> "$GITHUB_ENV"
+          echo "TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=${DOCKER_REG}" >> "$GITHUB_ENV"
+          echo "Configured Artifactory Docker registry"
+        fi
+        if [ -n "$UBI_REPO" ]; then
+          UBI_REG="${AF_HOST}/${UBI_REPO#/}"
+          echo "::add-mask::${UBI_REG}"
+          echo "UBI_REGISTRY=${UBI_REG}" >> "$GITHUB_ENV"
+          echo "Configured Artifactory UBI registry"
+        fi

@@ -30,10 +30,10 @@ permissions:
 jobs:
   vars:
     name: Set workflow variables
-    runs-on: ${{ vars.AGENT_RELEASE_RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
     outputs:
-      github_release: ${{steps.vars.outputs.github_release }}
-      upload_azure: ${{steps.vars.outputs.upload_azure }}
+      github_release: ${{steps.vars.outputs.github_release}}
+      upload_azure: ${{steps.vars.outputs.upload_azure}}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +49,7 @@ jobs:
 
   upload-release-assets:
     name: Upload assets
-    runs-on: ${{ vars.AGENT_RELEASE_RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
     needs: [vars]
     permissions:
       id-token: write # for OIDC authentication
@@ -61,6 +61,7 @@ jobs:
           ref: ${{ inputs.releaseBranch }}
 
       - name: Configure Artifactory environment
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY }}
         uses: ./.github/actions/configure-artifactory
 
       - name: Get Secrets from Azure Key Vault
@@ -70,6 +71,16 @@ jobs:
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
           secret-names: "nginx-pkg-certificate, nginx-pkg-key"
+
+      - name: Get public repo bot token from Azure Key Vault
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && needs.vars.outputs.github_release == 'true' }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-bot-pat"
+          env-names: "PUBLIC_REPO_TOKEN"
 
       - name: Download Packages
         run:
@@ -85,7 +96,8 @@ jobs:
       - name: GitHub Upload
         if: ${{ needs.vars.outputs.github_release == 'true' }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.PUBLIC_REPO_TOKEN || github.token }}
+          GH_REPO: nginx/agent
         # clobber overwrites existing assets of the same name
         run: |
           gh release list

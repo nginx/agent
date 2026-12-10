@@ -47,14 +47,10 @@ ifeq ($(OS_RELEASE), suse)
 CONTAINER_REGISTRY = registry.suse.com
 endif
 
-# Local builds pull UBI from Red Hat; CI uses the Artifactory Red Hat remote on the same host.
+# Local builds pull UBI from Red Hat; internal CI overrides UBI_REGISTRY via Artifactory.
 ifeq ($(OS_RELEASE), redhatenterprise)
-ifeq ($(filter-out docker.io,$(DOCKER_REGISTRY)),)
-CONTAINER_REGISTRY = registry.access.redhat.com
-else
-UBI_REGISTRY ?= $(firstword $(subst /, ,$(DOCKER_REGISTRY)))/redhat-docker-remote
+UBI_REGISTRY ?= registry.access.redhat.com
 CONTAINER_REGISTRY = $(UBI_REGISTRY)
-endif
 BASE_IMAGE = $(CONTAINER_REGISTRY)/ubi$(OS_VERSION)/ubi:latest
 endif
 

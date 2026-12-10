@@ -1,36 +1,29 @@
 name: configure-artifactory
 description: >
-  Single point of configuration for building on F5's internal runners. Exports
-  the runner's network settings (how the runner reaches the internal network)
-  and sets the Artifactory container registries consumed by every later step
-  and by the Makefile (the Go proxy is configured by configure-goproxy, which
-  also holds the credentials it needs). With no inputs set - local builds and
-  GitHub-hosted runners - everything keeps its public default.
+  Export the self-hosted runner's HTTP(S) proxy settings to GITHUB_ENV (with
+  container/local CIDRs added to no_proxy) and mask the proxy URLs. Run before
+  get-from-vault on internal runners so vault and later steps can use the proxy.
 author: NGINX Agent Team
 branding:
   icon: 'cloud'
   color: 'blue'
-inputs:
-  docker-registry:
-    description: >
-      Registry prefix replacing docker.io for base image pulls
-      (e.g. azr.artifactory.f5net.com/dockerhub-remote). Exported as
-      DOCKER_REGISTRY for the Makefile and Dockerfiles. Empty = docker.io.
-    required: false
-    default: ''
 runs:
   using: composite
   steps:
     - name: Export runner network settings
       shell: bash
       run: |
-        for v in http_proxy https_proxy no_proxy; do
+        for pair in http_proxy:HTTP_PROXY https_proxy:HTTPS_PROXY no_proxy:NO_PROXY; do
+          v="${pair%:*}"
+          up="${pair#*:}"
           val="${!v:-}"
-          up="${v^^}"
           if [ -z "$val" ]; then
             val="${!up:-}"
           fi
           if [ -n "$val" ]; then
+            if [ "$v" != "no_proxy" ]; then
+              echo "::add-mask::${val}"
+            fi
             echo "${v}=${val}"  >> "$GITHUB_ENV"
             echo "${up}=${val}" >> "$GITHUB_ENV"
           fi
@@ -46,28 +39,7 @@ runs:
           done
           echo "no_proxy=${merged}" >> "$GITHUB_ENV"
           echo "NO_PROXY=${merged}" >> "$GITHUB_ENV"
-        fi
-        echo "Runner proxy: ${https_proxy:-${HTTPS_PROXY:-<none>}}"
-
-    - name: Configure Artifactory environment
-      shell: bash
-      env:
-        IN_DOCKER_REGISTRY: ${{ inputs.docker-registry }}
-        UNTRUSTED: ${{ github.event.pull_request.head.repo.fork || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot-') }}
-      run: |
-        # Fork and bot PRs get no Artifactory credentials, so keep them on public registries.
-        if [ "$UNTRUSTED" = "true" ]; then
-          echo "Fork or bot PR - using public registries"
-          IN_DOCKER_REGISTRY=""
-        fi
-        if [ -n "${IN_DOCKER_REGISTRY}" ]; then
-          echo "DOCKER_REGISTRY=${IN_DOCKER_REGISTRY}" >> "$GITHUB_ENV"
-          echo "DOCKER_REGISTRY_HOST=${IN_DOCKER_REGISTRY%%/*}" >> "$GITHUB_ENV"
-          echo "TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=${IN_DOCKER_REGISTRY}" >> "$GITHUB_ENV"
-        fi
-        echo "Docker base images: ${IN_DOCKER_REGISTRY:-docker.io (public default)}"
-        if [ -n "${IN_DOCKER_REGISTRY}" ]; then
-          echo "UBI base images:    ${IN_DOCKER_REGISTRY%%/*}/redhat-docker-remote/ubi<N>/ubi"
+          echo "Runner proxy: configured"
         else
-          echo "UBI base images:    registry.access.redhat.com (public default)"
+          echo "Runner proxy: <none>"
         fi

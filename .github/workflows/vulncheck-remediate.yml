@@ -1,0 +1,186 @@
+name: vulncheck-remediate.yaml
+on:
+  workflow_call:
+    inputs:
+      target-branch:
+        description: 'Branch the remediation PR is opened against'
+        type: string
+        required: false
+        default: 'main'
+      has-vulns:
+        description: "Whether govulncheck found reachable vulnerabilities ('true' to run)"
+        type: string
+        required: true
+      vuln-count:
+        description: 'Number of reachable vulnerabilities found'
+        type: string
+        required: false
+        default: '0'
+      fix-targets:
+        description: 'Space-separated module@version targets that have a fixed version'
+        type: string
+        required: false
+        default: ''
+      already-covered:
+        description: "Whether an open PR already remediates these vulnerabilities ('true' to skip)"
+        type: string
+        required: false
+        default: 'false'
+
+# Split out of vulncheck.yml so PR CI callers stay read-only (GitHub validates
+# the union of nested job permissions and ignores job-level if: guards).
+permissions:
+  contents: read
+
+jobs:
+  remediate:
+    name: Auto-remediate vulnerable modules
+    if: |
+      inputs.has-vulns == 'true' &&
+      inputs.already-covered != 'true'
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write # for OIDC authentication
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+          fetch-depth: 0
+          ref: ${{ inputs.target-branch || github.ref_name || 'main' }}
+
+      - name: Configure Artifactory environment
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get Artifactory credentials from Azure Key Vault
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
+          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
+
+      - name: Configure Go Proxy
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-goproxy
+
+      - name: Check Go version
+        id: get-go-version
+        run: |
+          GO_VERSION=$(grep -E "^toolchain " go.mod | awk -F' ' '{print $2}' | tr -d 'go')
+          echo "go-version=$GO_VERSION" >> $GITHUB_OUTPUT
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.get-go-version.outputs.go-version }}
+          check-latest: true
+          cache: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Update vulnerable modules
+        run: |
+          FIX_TARGETS="${{ inputs.fix-targets }}"
+          if [ -z "$FIX_TARGETS" ]; then
+            echo "::error::No specific fix targets available — the vulnerability database entry has no fixed version. Manual remediation required."
+            exit 1
+          fi
+          echo "Upgrading specific vulnerable modules: $FIX_TARGETS"
+          # shellcheck disable=SC2086 — intentional word-splitting of space-separated targets
+          go get $FIX_TARGETS
+          go mod tidy
+
+      - name: Verify no remaining vulnerabilities
+        id: verify
+        continue-on-error: true
+        run: |
+          set +e
+          govulncheck ./...
+          EXIT=$?
+          set -e
+          if [ "$EXIT" -ne 0 ]; then
+            REMAINING=$(govulncheck -format json ./... 2>/dev/null \
+              | jq -r 'select(.finding != null) | .finding.osv' | sort -u | wc -l | tr -d ' ')
+            echo "::warning::${REMAINING} vulnerability/vulnerabilities remain after update. Manual review required."
+          else
+            REMAINING=0
+            echo "✅ All vulnerabilities resolved."
+          fi
+          echo "remaining=$REMAINING" >> $GITHUB_OUTPUT
+
+      - name: Check for changes
+        id: changes
+        run: |
+          if git diff --quiet go.mod go.sum; then
+            echo "changed=false" >> $GITHUB_OUTPUT
+          else
+            echo "changed=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create remediation branch and PR
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE_BRANCH="${{ inputs.target-branch || github.ref_name || 'main' }}"
+
+          # This prevents duplicate PRs on consecutive nightly runs before the fix merges.
+          EXISTING=$(gh pr list \
+            --base "$BASE_BRANCH" \
+            --state open \
+            --json number,title,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("govulncheck/"))] | first | .number // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "::notice::Remediation PR #${EXISTING} is already open against ${BASE_BRANCH} — skipping."
+            exit 0
+          fi
+
+          BRANCH="govulncheck/auto-remediate-$(date +%Y%m%d-%H%M%S)"
+          VULN_COUNT="${{ inputs.vuln-count }}"
+          REMAINING="${{ steps.verify.outputs.remaining }}"
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$BRANCH"
+          git add go.mod go.sum
+          git commit -m "fix(deps): update vulnerable modules identified by govulncheck
+
+          Automatically updated by the vulncheck auto-remediation workflow.
+          Remaining vulnerabilities after update: ${REMAINING}"
+
+          git push origin "$BRANCH"
+
+          BODY="## Automated dependency update — govulncheck remediation
+
+          This PR was opened automatically by the [vulncheck workflow](../actions/workflows/vulncheck-remediate.yml) after \`govulncheck\` detected **${VULN_COUNT} reachable vulnerability/vulnerabilities**.
+
+          ### Changes
+          - \`go.mod\` and \`go.sum\` updated for flagged vulnerable modules via \`go get\` and \`go mod tidy\`.
+
+          ### Verification
+          - Vulnerabilities before update: **${VULN_COUNT}**
+          - Vulnerabilities remaining after update: **${REMAINING}**
+
+          > If vulnerabilities remain, no upstream fix is available yet — manual review is required.
+
+          Please review the diff carefully before merging."
+
+          gh pr create \
+            --base  "$BASE_BRANCH" \
+            --head  "$BRANCH" \
+            --title "fix(deps): update vulnerable modules (govulncheck — ${VULN_COUNT} vuln(s))" \
+            --body  "$BODY" \
+            --label "dependencies,security"
+
+      - name: No changes after update
+        if: steps.changes.outputs.changed == 'false'
+        run: |
+          echo "::notice::Dependency update produced no changes to go.mod/go.sum. The vulnerable modules may already be at their latest versions or the fix requires manual intervention."

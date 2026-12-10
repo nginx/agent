@@ -12,21 +12,42 @@ jobs:
     name: Vulnerability Scan - Main
     uses: ./.github/workflows/vulncheck.yml
     permissions:
-      contents: write        # required for the remediation job to push a branch
-      pull-requests: write   # required for the remediation job to open a PR
+      contents: read
+      pull-requests: read
       security-events: write # for reporting vulnerabilities via code-scanning API
       id-token: write        # for OIDC authentication
     secrets: inherit
     with:
       target-branch: 'main'
-      auto-remediate: true   # nightly runs automatically open a fix PR when vulns are found
+
+  # govulncheck exits non-zero when it finds reachable vulnerabilities, so
+  # scan-main fails in the exact case we want to remediate; always() keeps this reachable.
+  remediate-main:
+    name: Auto-remediate - Main
+    needs: scan-main
+    if: |
+      always() &&
+      needs.scan-main.outputs.has-vulns == 'true' &&
+      needs.scan-main.outputs.already-covered != 'true'
+    uses: ./.github/workflows/vulncheck-remediate.yml
+    permissions:
+      contents: write        # pushes the remediation branch
+      pull-requests: write   # opens the remediation PR
+      id-token: write        # for OIDC authentication
+    secrets: inherit
+    with:
+      target-branch: 'main'
+      has-vulns: ${{ needs.scan-main.outputs.has-vulns }}
+      vuln-count: ${{ needs.scan-main.outputs.vuln-count }}
+      fix-targets: ${{ needs.scan-main.outputs.fix-targets }}
+      already-covered: ${{ needs.scan-main.outputs.already-covered }}
 
   scan-v2:
     name: Vulnerability Scan - dev-v2
     uses: ./.github/workflows/vulncheck.yml
     permissions:
-      contents: write        # required by vulncheck.yml 'remediate' job
-      pull-requests: write   # required by vulncheck.yml 'remediate' job
+      contents: read
+      pull-requests: read
       security-events: write # for reporting vulnerabilities via code-scanning API
       id-token: write        # for OIDC authentication
     secrets: inherit
