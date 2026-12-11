@@ -5,6 +5,7 @@ GOBUILD	= $(GOCMD) build
 GOTEST	= $(GOCMD) test
 GO_TEST_FLAGS ?= -json
 TEST_REPORT_TITLE ?= Integration Tests
+TEST_RESULTS_DIR ?=
 GOTOOL	= $(GOCMD) tool
 GORUN	= $(GOCMD) run
 GOINST  = $(GOCMD) install
@@ -175,32 +176,36 @@ integration-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
 	CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" \
 	PACKAGE_NAME="$(PACKAGE_NAME)" BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(DOCKERFILE_PATH)" \
 	IMAGE_PATH="$(IMAGE_PATH)" TAG="$(IMAGE_TAG)" OS_VERSION="$(OS_VERSION)" OS_RELEASE="$(OS_RELEASE)" \
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
 	bash -eo pipefail -c '{ \
 		$(GOTEST) $(GO_TEST_FLAGS) -parallel 2 ./test/integration/installuninstall ./test/integration/nginxless && \
 		$(GOTEST) $(GO_TEST_FLAGS) -timeout 20m ./test/integration/managementplane && \
 		$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/auxiliarycommandserver; \
-	} 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)"'
+	} 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
 
 upgrade-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
 	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" BUILD_TARGET="install-agent-repo" \
 	CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" \
 	PACKAGE_NAME="$(PACKAGE_NAME)" BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(DOCKERFILE_PATH)" \
 	IMAGE_PATH="$(IMAGE_PATH)" TAG="$(IMAGE_TAG)" OS_VERSION="$(OS_VERSION)" OS_RELEASE="$(OS_RELEASE)" \
-	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/upgrade 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)"'
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/upgrade 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
 
 official-image-integration-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
 	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" \
 	BUILD_TARGET="install" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" TAG="$(TAG)" PACKAGE_NAME="$(PACKAGE_NAME)" \
 	BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(OFFICIAL_IMAGE_DOCKERFILE_PATH)" OS_VERSION="$(OS_VERSION)" \
 	OS_RELEASE="$(OS_RELEASE)" IMAGE_PATH="$(IMAGE_PATH)" NGINX_LICENSE_JWT="$(NGINX_LICENSE_JWT)" \
-	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) -timeout 20m ./test/integration/managementplane ./test/integration/auxiliarycommandserver 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)"'
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) -timeout 20m ./test/integration/managementplane ./test/integration/auxiliarycommandserver 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
 
 metrics-test: $(SELECTED_PACKAGE) build-mock-management-otel-collector
 	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" \
 	BUILD_TARGET="install" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" TAG="$(TAG)" PACKAGE_NAME="$(PACKAGE_NAME)" \
 	BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(OFFICIAL_IMAGE_DOCKERFILE_PATH)" OS_VERSION="$(OS_VERSION)" \
 	OS_RELEASE="$(OS_RELEASE)" IMAGE_PATH="$(IMAGE_PATH)" NGINX_LICENSE_JWT="$(NGINX_LICENSE_JWT)" \
-	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/metrics 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)"'
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/metrics 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
 
 performance-test:
 	mkdir -p $(TEST_BUILD_DIR)

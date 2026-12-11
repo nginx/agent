@@ -471,7 +471,7 @@ func LogAndTerminateContainers(
 		assertLogNotContains(tb, logs, "level=ERROR", "agent log file contains logs at error level")
 	}
 
-	if !tb.Failed() {
+	if !tb.Failed() && os.Getenv("TEST_RESULTS_DIR") == "" {
 		return
 	}
 
@@ -494,7 +494,7 @@ func LogAndTerminateStack(ctx context.Context, tb testing.TB,
 ) {
 	tb.Helper()
 
-	if !tb.Failed() {
+	if !tb.Failed() && os.Getenv("TEST_RESULTS_DIR") == "" {
 		return
 	}
 

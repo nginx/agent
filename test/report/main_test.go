@@ -8,8 +8,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +83,7 @@ func TestReportCollector_PassSkipFailWithContainerLogs(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	collector := newReportCollector(&out, true)
+	collector := newReportCollector(&out, true, "")
 	require.NoError(t, collector.process(strings.NewReader(input)))
 
 	console := out.String()
@@ -92,7 +95,7 @@ func TestReportCollector_PassSkipFailWithContainerLogs(t *testing.T) {
 	assert.Contains(t, console, "::group::Setup / command output")
 
 	var localOut bytes.Buffer
-	localCollector := newReportCollector(&localOut, false)
+	localCollector := newReportCollector(&localOut, false, "")
 	require.NoError(t, localCollector.process(strings.NewReader(input)))
 	assert.Contains(t, localOut.String(), "FAIL installuninstall/TestInstallUninstall (12.5s)")
 	assert.Contains(t, localOut.String(), "--- Agent Container Logs (TestInstallUninstall) ---")
@@ -142,7 +145,7 @@ func TestReportCollector_SuiteSubtestFailureAndParentTeardownLogs(t *testing.T) 
 	})
 
 	var out bytes.Buffer
-	collector := newReportCollector(&out, true)
+	collector := newReportCollector(&out, true, "")
 	require.NoError(t, collector.process(strings.NewReader(input)))
 
 	summary := collector.renderSummary("integration-tests (alpine-3.24)")
@@ -164,7 +167,7 @@ func TestReportCollector_BuildFailureAndRawFallback(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	collector := newReportCollector(&out, true)
+	collector := newReportCollector(&out, true, "")
 	require.NoError(t, collector.process(strings.NewReader(input)))
 
 	assert.Contains(t, out.String(), "::error::BUILD FAIL metrics")
@@ -174,11 +177,65 @@ func TestReportCollector_BuildFailureAndRawFallback(t *testing.T) {
 	assert.Contains(t, summary, "undefined: foo")
 
 	var rawOut bytes.Buffer
-	rawCollector := newReportCollector(&rawOut, false)
+	rawCollector := newReportCollector(&rawOut, false, "")
 	rawErr := "make: *** [Makefile:175: integration-test] Error 2\n"
 	require.NoError(t, rawCollector.process(strings.NewReader(rawErr)))
 	assert.Contains(t, rawOut.String(), "Error 2")
 	assert.Contains(t, rawCollector.renderSummary("integration-tests"), "Command output (no tests recorded)")
+}
+
+func TestReportCollector_DashboardResultsAndLogs(t *testing.T) {
+	const pkgMP = "github.com/nginx/agent/v3/test/integration/managementplane"
+
+	resultsDir := t.TempDir()
+	start := time.Date(2026, 12, 10, 16, 32, 20, 0, time.UTC)
+	end := start.Add(6 * time.Second)
+
+	input := encodeEvents(t, []testEvent{
+		{Time: start, Action: actionRun, Package: pkgMP, Test: "TestSuite"},
+		{Time: start, Action: actionRun, Package: pkgMP, Test: "TestSuite/TestSub"},
+		{
+			Time:    start.Add(time.Second),
+			Action:  actionOutput,
+			Package: pkgMP,
+			Test:    "TestSuite/TestSub",
+			Output:  "    suite_test.go:40: Error Trace: suite_test.go:40\n",
+		},
+		{Time: end, Action: actionFail, Package: pkgMP, Test: "TestSuite/TestSub", Elapsed: 6.0},
+		{
+			Time:    end,
+			Action:  actionOutput,
+			Package: pkgMP,
+			Test:    "TestSuite",
+			Output:  "        time=2026-12-10T16:32:21.123Z level=INFO msg=\"Agent connected\" server=command\n",
+		},
+		{Time: end, Action: actionFail, Package: pkgMP, Test: "TestSuite", Elapsed: 6.0},
+	})
+
+	var out bytes.Buffer
+	collector := newReportCollector(&out, true, resultsDir)
+	require.NoError(t, collector.process(strings.NewReader(input)))
+
+	subResultBytes, err := os.ReadFile(filepath.Join(resultsDir, "TestSuite", "TestSub", "result.json"))
+	require.NoError(t, err)
+
+	var subResult dashboardResult
+	require.NoError(t, json.Unmarshal(subResultBytes, &subResult))
+	assert.Equal(t, start.Format(time.RFC3339Nano), subResult.StartAt)
+	assert.Equal(t, end.Format(time.RFC3339Nano), subResult.EndAt)
+	assert.Equal(t, 6, subResult.DurationSeconds)
+	assert.Equal(t, "fail", subResult.Result)
+	assert.Contains(t, subResult.Msg, "Error Trace: suite_test.go:40")
+
+	logBytes, err := os.ReadFile(filepath.Join(resultsDir, "TestSuite", "test.log"))
+	require.NoError(t, err)
+
+	var logEntry map[string]string
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(logBytes), &logEntry))
+	assert.Equal(t, "2026-12-10T16:32:21.123Z", logEntry["time"])
+	assert.Equal(t, "INFO", logEntry["level"])
+	assert.Equal(t, "Agent connected", logEntry["msg"])
+	assert.Equal(t, "command", logEntry["server"])
 }
 
 func TestTruncateTailAndCodeFence(t *testing.T) {

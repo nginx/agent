@@ -12,13 +12,18 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
+	actionRun         = "run"
 	actionPass        = "pass"
 	actionFail        = "fail"
 	actionSkip        = "skip"
@@ -32,7 +37,9 @@ const (
 	maxLogSectionChars     = 32 * 1024
 	maxSummaryBytes        = 512 * 1024
 	logSectionMatchGroups  = 2
+	slogPairMatchGroups    = 3
 	summaryFilePermissions = 0o600
+	resultsDirPermissions  = 0o750
 	detailsOpenTag         = "<details open>"
 	detailsClosedTag       = "<details>"
 )
@@ -40,14 +47,25 @@ const (
 var (
 	logSectionPattern = regexp.MustCompile(`={10,}\s*Logging\s+(.+?)\s+Logs\s*={10,}`)
 	ansiPattern       = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+	slogLinePattern   = regexp.MustCompile(`time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s+level=`)
+	slogPairPattern   = regexp.MustCompile(`([a-zA-Z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)`)
 )
 
 type testEvent struct {
-	Action  string  `json:"Action"`
-	Package string  `json:"Package"`
-	Test    string  `json:"Test"`
-	Output  string  `json:"Output"`
-	Elapsed float64 `json:"Elapsed"`
+	Time    time.Time `json:"Time"`
+	Action  string    `json:"Action"`
+	Package string    `json:"Package"`
+	Test    string    `json:"Test"`
+	Output  string    `json:"Output"`
+	Elapsed float64   `json:"Elapsed"`
+}
+
+type dashboardResult struct {
+	StartAt         string `json:"start_at"`
+	EndAt           string `json:"end_at"`
+	Result          string `json:"result"`
+	Msg             string `json:"msg"`
+	DurationSeconds int    `json:"duration_seconds"`
 }
 
 type testKey struct {
@@ -61,6 +79,8 @@ type logSection struct {
 }
 
 type testRecord struct {
+	startAt     time.Time
+	endAt       time.Time
 	rawOutput   strings.Builder
 	pkg         string
 	name        string
@@ -84,6 +104,7 @@ type reportCollector struct {
 	pkgOutput     map[string]*strings.Builder
 	pkgFailed     map[string]float64
 	buildOutput   map[string]*strings.Builder
+	resultsDir    string
 	order         []*testRecord
 	pkgFailOrder  []string
 	buildFailed   []string
@@ -91,10 +112,11 @@ type reportCollector struct {
 	ghActions     bool
 }
 
-func newReportCollector(out io.Writer, ghActions bool) *reportCollector {
+func newReportCollector(out io.Writer, ghActions bool, resultsDir string) *reportCollector {
 	return &reportCollector{
 		out:           out,
 		ghActions:     ghActions,
+		resultsDir:    resultsDir,
 		tests:         make(map[testKey]*testRecord),
 		failedParents: make(map[testKey]bool),
 		pkgOutput:     make(map[string]*strings.Builder),
@@ -127,6 +149,8 @@ func (c *reportCollector) handleLine(line string) {
 	}
 
 	switch ev.Action {
+	case actionRun:
+		c.handleRun(ev)
 	case actionBuildOutput:
 		c.builderFor(c.buildOutput, ev.Package).WriteString(ev.Output)
 	case actionBuildFail:
@@ -136,6 +160,17 @@ func (c *reportCollector) handleLine(line string) {
 		c.handleOutput(ev)
 	case actionPass, actionFail, actionSkip:
 		c.handleResult(ev)
+	}
+}
+
+func (c *reportCollector) handleRun(ev testEvent) {
+	if ev.Test == "" || ev.Time.IsZero() {
+		return
+	}
+
+	rec := c.getOrCreateTest(ev.Package, ev.Test)
+	if rec.startAt.IsZero() {
+		rec.startAt = ev.Time.UTC()
 	}
 }
 
@@ -164,6 +199,13 @@ func (c *reportCollector) handleResult(ev testEvent) {
 	rec := c.getOrCreateTest(ev.Package, ev.Test)
 	rec.status = ev.Action
 	rec.elapsed = ev.Elapsed
+	rec.endAt = ev.Time.UTC()
+	if rec.endAt.IsZero() {
+		rec.endAt = time.Now().UTC()
+	}
+	if rec.startAt.IsZero() {
+		rec.startAt = rec.endAt.Add(-time.Duration(rec.elapsed * float64(time.Second)))
+	}
 	rec.details, rec.logSections = splitContainerLogs(rec.rawOutput.String())
 	c.order = append(c.order, rec)
 
@@ -172,6 +214,7 @@ func (c *reportCollector) handleResult(ev testEvent) {
 	}
 
 	c.emitTestResult(rec)
+	c.writeDashboardFiles(rec)
 }
 
 func (c *reportCollector) handlePackageResult(ev testEvent) {
@@ -590,13 +633,120 @@ func codeFence(content string) string {
 	return fence
 }
 
+func (c *reportCollector) writeDashboardFiles(rec *testRecord) {
+	if c.resultsDir == "" || (rec.status != actionPass && rec.status != actionFail) {
+		return
+	}
+
+	c.writeDashboardResultJSON(rec)
+	c.writeDashboardTestLogs(rec)
+}
+
+func (c *reportCollector) writeDashboardResultJSON(rec *testRecord) {
+	testDir := filepath.Join(c.resultsDir, filepath.FromSlash(rec.name))
+	if err := os.MkdirAll(testDir, resultsDirPermissions); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to create results directory %s: %v\n", testDir, err)
+
+		return
+	}
+
+	msg := ""
+	if rec.status == actionFail {
+		msg = stripANSI(rec.details)
+	}
+
+	payload, err := json.Marshal(dashboardResult{
+		StartAt:         rec.startAt.UTC().Format(time.RFC3339Nano),
+		EndAt:           rec.endAt.UTC().Format(time.RFC3339Nano),
+		DurationSeconds: int(math.Round(rec.elapsed)),
+		Result:          rec.status,
+		Msg:             msg,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to marshal result.json for %s: %v\n", rec.name, err)
+
+		return
+	}
+
+	resultPath := filepath.Join(testDir, "result.json")
+	if err = os.WriteFile(resultPath, append(payload, '\n'), summaryFilePermissions); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to write %s: %v\n", resultPath, err)
+	}
+}
+
+func (c *reportCollector) writeDashboardTestLogs(rec *testRecord) {
+	var lines []string
+	for line := range strings.SplitSeq(rec.rawOutput.String(), "\n") {
+		if !slogLinePattern.MatchString(line) {
+			continue
+		}
+		if jsonLine, ok := formatSlogLine(line); ok {
+			lines = append(lines, jsonLine)
+		}
+	}
+
+	if len(lines) == 0 {
+		return
+	}
+
+	topTest, _, _ := strings.Cut(rec.name, "/")
+	logDir := filepath.Join(c.resultsDir, topTest)
+	if err := os.MkdirAll(logDir, resultsDirPermissions); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to create log directory %s: %v\n", logDir, err)
+
+		return
+	}
+
+	logPath := filepath.Join(logDir, "test.log")
+	file, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, summaryFilePermissions)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to open %s: %v\n", logPath, err)
+
+		return
+	}
+	defer file.Close()
+
+	if _, writeErr := file.WriteString(strings.Join(lines, "\n") + "\n"); writeErr != nil {
+		fmt.Fprintf(os.Stderr, "failed to write %s: %v\n", logPath, writeErr)
+	}
+}
+
+func formatSlogLine(line string) (string, bool) {
+	matches := slogPairPattern.FindAllStringSubmatch(stripANSI(line), -1)
+	if len(matches) == 0 {
+		return "", false
+	}
+
+	fields := make(map[string]string, len(matches))
+	for _, m := range matches {
+		if len(m) != slogPairMatchGroups {
+			continue
+		}
+		val := m[2]
+		if unquoted, err := strconv.Unquote(val); err == nil {
+			val = unquoted
+		} else if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		fields[m[1]] = val
+	}
+
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return "", false
+	}
+
+	return string(data), true
+}
+
 func main() {
 	title := flag.String("title", "Integration Tests", "Summary heading")
 	summaryPath := flag.String("summary", os.Getenv("GITHUB_STEP_SUMMARY"), "Path to append markdown summary")
+	resultsDir := flag.String("results-dir", os.Getenv("TEST_RESULTS_DIR"), "Directory for Loki result.json/test.log")
 	ghActions := flag.Bool("gh-actions", os.Getenv("GITHUB_ACTIONS") == "true", "Emit GitHub Actions log commands")
 	flag.Parse()
 
-	collector := newReportCollector(os.Stdout, *ghActions)
+	collector := newReportCollector(os.Stdout, *ghActions, *resultsDir)
 	if err := collector.process(os.Stdin); err != nil {
 		fmt.Fprintf(os.Stderr, "test report error: %v\n", err)
 		os.Exit(1)

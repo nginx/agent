@@ -267,10 +267,14 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Integration Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make integration-test
 
   upgrade-tests:
@@ -318,10 +322,14 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Upgrade Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make upgrade-test
 
   official-oss-image-integration-tests:
@@ -374,12 +382,16 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
           TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make official-image-integration-test
 
   official-plus-image-integration-tests:
@@ -458,6 +470,9 @@ jobs:
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
@@ -465,6 +480,7 @@ jobs:
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT='${{ env.NGINX_PKG_JWT }}' \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make official-image-integration-test
 
   oss-metrics-tests:
@@ -517,12 +533,16 @@ jobs:
           name: nginx-agent-unsigned-snapshots
           path: build
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
           TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make metrics-test
 
   plus-metrics-tests:
@@ -598,6 +618,9 @@ jobs:
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
+      - name: Create Results Directory
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
+
       - name: Run Integration Tests
         run: |
           CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
@@ -605,6 +628,7 @@ jobs:
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT="${{ env.NGINX_PKG_JWT }}" \
           TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
           make metrics-test
 
   performance-tests:
