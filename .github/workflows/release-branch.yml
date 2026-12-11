@@ -18,15 +18,15 @@ on:
         required: true
         type: string
       tagRelease:
-        description: 'Add tag for release (v3.x.x)'
+        description: 'Add tag for release (v3.x.x) on public nginx/agent'
         default: false
         type: boolean
       githubRelease:
-        description: 'Draft release (v3.x.x) on GitHub'
+        description: 'Draft release (v3.x.x) on public nginx/agent'
         type: boolean
         default: false
       createPullRequest:
-        description: 'Create pull request into main (required if release branch has diverged from main)'
+        description: 'Create pull request into main on public nginx/agent (required if release branch has diverged from main)'
         default: false
         type: boolean
       publishPackages:
@@ -60,165 +60,70 @@ permissions:
 jobs:
   vars:
     name: Set workflow variables
-    runs-on: ubuntu-26.04
+    if: github.repository == vars.INTERNAL_REPOSITORY
+    runs-on: ${{ vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
     outputs:
-      tag_release: ${{steps.vars.outputs.tag_release }}
-      github_release: ${{steps.vars.outputs.github_release }}
-      publish_packages: ${{steps.vars.outputs.publish_packages }}
-      create_pull_request: ${{steps.vars.outputs.create_pull_request }}
+      release_sha: ${{ steps.vars.outputs.release_sha }}
+      tag_release: ${{ steps.vars.outputs.tag_release }}
+      github_release: ${{ steps.vars.outputs.github_release }}
+      publish_packages: ${{ steps.vars.outputs.publish_packages }}
+      create_pull_request: ${{ steps.vars.outputs.create_pull_request }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.releaseBranch }}
+          persist-credentials: false
 
-      - name: Set variables
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Set and verify variables
         id: vars
-        run: |
-          echo "tag_release=${{ inputs.tagRelease }}" >> $GITHUB_OUTPUT
-          echo "github_release=${{ inputs.githubRelease }}" >> $GITHUB_OUTPUT
-          echo "publish_packages=${{ inputs.publishPackages }}" >> $GITHUB_OUTPUT
-          echo "create_pull_request=${{ inputs.createPullRequest }}" >> $GITHUB_OUTPUT
-          cat $GITHUB_OUTPUT
-
-  release-draft:
-    name: Update Release Draft
-    runs-on: ubuntu-26.04
-    needs: [vars]
-    permissions:
-      contents: write # Needed to create draft release
-    outputs:
-      release_id: ${{ steps.vars.outputs.RELEASE_ID }}
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.vars.outputs.github_release == 'true' }}
-        with:
-          ref: ${{ inputs.releaseBranch }}
-
-      - name: Create Draft Release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        if: ${{ needs.vars.outputs.github_release == 'true' }}
-        id: release
         env:
-          version: ${{ inputs.packageVersion }}
-        with:
-          script: |
-            const ref = context.ref.split("/")[2]
-            const {version} = process.env
-            console.log(`The release version is v${version}`)
-
-            const releases = (await github.rest.repos.listReleases({
-              owner: context.payload.repository.owner.login,
-              repo: context.payload.repository.name,
-              per_page: 100,
-            })).data
-
-            const latest_release = (await github.rest.repos.getLatestRelease({
-                owner: context.payload.repository.owner.login,
-                repo: context.payload.repository.name,
-            })).data.tag_name
-
-            console.log(`The latest release was ${latest_release}`)
-
-            if (latest_release === "v"+version) {
-                core.setFailed(`A published release already exists for ${latest_release}`)
-            } else {
-                const draft = releases.find((r) => r.draft && r.tag_name === "v"+version)
-                const draft_found = !(draft === undefined)
-
-                let release
-                if (draft_found){
-                console.log("Draft release already exists. Deleting current draft release and recreating it")
-                release = (await github.rest.repos.deleteRelease({
-                    owner: context.payload.repository.owner.login,
-                    repo: context.payload.repository.name,
-                    release_id: draft.id,
-                }))
-                }
-
-                const release_notes = (await github.rest.repos.generateReleaseNotes({
-                    owner: context.payload.repository.owner.login,
-                    repo: context.payload.repository.name,
-                    tag_name: "v"+version,
-                    previous_tag_name: latest_release,
-                    target_commitish: ref,
-                }))
-
-                const footer = `
-            ## Resources
-            - Documentation -- https://github.com/nginx/agent#readme
-                `
-
-                release = (await github.rest.repos.createRelease({
-                    owner: context.payload.repository.owner.login,
-                    repo: context.payload.repository.name,
-                    tag_name: "v"+version,
-                    target_commitish: ref,
-                    name: "v"+version,
-                    body: release_notes.data.body + footer,
-                    draft: true,
-                }))
-
-                console.log(`Release created: ${release.data.html_url}`)
-                console.log(`Release ID: ${release.data.id}`)
-                console.log(`Release notes: ${release_notes.data.body}`)
-                console.log(`Release Upload URL: ${release.data.upload_url}`)
-
-                return {
-                    version: version,
-                    release_id: release.data.id,
-                    release_upload_url: release.data.upload_url,
-                }
-            }
-
-      - name: Set Environment Variables
-        id: vars
-        if: ${{ needs.vars.outputs.github_release == 'true' }}
+          RELEASE_BRANCH: ${{ inputs.releaseBranch }}
+          TAG_RELEASE: ${{ inputs.tagRelease }}
+          GITHUB_RELEASE: ${{ inputs.githubRelease }}
         run: |
-          echo "RELEASE_ID=$(echo '${{steps.release.outputs.result}}' | jq -r '.release_id')" >> $GITHUB_OUTPUT
-          cat $GITHUB_OUTPUT
+          set -euo pipefail
+          RELEASE_SHA="$(git rev-parse HEAD)"
 
-  tag-release:
-    name: Tag Release
-    runs-on: ubuntu-26.04
-    needs: [vars,release-draft]
-    permissions:
-      contents: write # Needed to tag a release
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.vars.outputs.tag_release == 'true' }}
-        with:
-          ref: ${{ inputs.releaseBranch }}
+          # Trust boundary: refuse to tag/draft on public nginx/agent unless it has this exact commit.
+          if [ "${TAG_RELEASE}" = "true" ] || [ "${GITHUB_RELEASE}" = "true" ]; then
+            public_sha="$(git ls-remote https://github.com/nginx/agent.git "refs/heads/${RELEASE_BRANCH}" | awk '{print $1}')"
+            if [ "${public_sha}" != "${RELEASE_SHA}" ]; then
+              echo "::error::Public nginx/agent ${RELEASE_BRANCH} is at '${public_sha:-<missing>}', internal is at '${RELEASE_SHA}' — refusing to tag/draft a mismatched commit" >&2
+              exit 1
+            fi
+          fi
 
-      - name: Tag release
-        if: ${{ needs.vars.outputs.tag_release == 'true' }}
-        run: |
-          git config --global user.name 'github-actions'
-          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -a "v${{ inputs.packageVersion }}" -m "CI Autogenerated"
-          git push origin "v${{ inputs.packageVersion }}"
+          echo "release_sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag_release=${TAG_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "github_release=${GITHUB_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "publish_packages=${{ inputs.publishPackages }}" >> "$GITHUB_OUTPUT"
+          echo "create_pull_request=${{ inputs.createPullRequest }}" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   build-and-upload-packages:
     name: Build and upload release packages
-    runs-on: ubuntu-22.04-amd64
-    needs: [vars,release-draft,tag-release]
+    if: github.repository == vars.INTERNAL_REPOSITORY
+    runs-on: ${{ vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-22.04-amd64' }}
+    needs: [vars]
     permissions:
-      id-token: write # Needed to get a token to upload packages to NGINX repo
+      contents: read # job-level permissions replace the workflow-level block
+      id-token: write # Needed to get a token to upload packages to NGINX repo and access Key Vault
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.releaseBranch }}
+          ref: ${{ needs.vars.outputs.release_sha }}
 
-      - name: Get Secrets from Azure Key Vault
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+      - name: Configure Artifactory
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
 
       - name: Setup go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -230,14 +135,14 @@ jobs:
         run: |
           go mod download
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${{ env.NFPM_VERSION }}
-          sudo apt-get update
-          sudo apt-get install -y gpgv1 monkeysphere
           make install-tools
           export PATH=$PATH:~/go/bin
           nfpm --version
 
       - name: Set the VERSION environment variable
-        run: echo VERSION=v${{ inputs.packageVersion }} >> $GITHUB_ENV
+        env:
+          PACKAGE_VERSION: ${{ inputs.packageVersion }}
+        run: echo "VERSION=v${PACKAGE_VERSION}" >> "$GITHUB_ENV"
 
       - name: Build Packages
         env:
@@ -269,12 +174,14 @@ jobs:
             build/arm64/nginx-agent.buildend
 
       - name: List artifacts
+        env:
+          PACKAGE_VERSION: ${{ inputs.packageVersion }}
         run: |
-          echo "Run ID: ${{ github.run_id }}"
-          echo "Run Number: ${{ github.run_number }}"
-          echo "nginx-agent-binaries-${{ inputs.packageVersion }}-arm64"
+          echo "Run ID: ${GITHUB_RUN_ID}"
+          echo "Run Number: ${GITHUB_RUN_NUMBER}"
+          echo "nginx-agent-binaries-${PACKAGE_VERSION}-arm64"
           find build/arm64 -type f -name "nginx-agent*"
-          echo "nginx-agent-binaries-${{ inputs.packageVersion }}-amd64"
+          echo "nginx-agent-binaries-${PACKAGE_VERSION}-amd64"
           find build/amd64 -type f -name "nginx-agent*"
 
       - name: Get Id Token
@@ -294,29 +201,198 @@ jobs:
         run: |
           make release
 
-  merge-release:
-    if: ${{ needs.vars.outputs.create_pull_request == 'true' }}
-    name: Merge release branch back into main branch
-    runs-on: ubuntu-26.04
-    needs: [vars,tag-release]
+  release-draft:
+    name: Update Release Draft on nginx/agent
+    if: ${{ github.repository == vars.INTERNAL_REPOSITORY && needs.vars.outputs.github_release == 'true' }}
+    runs-on: ${{ vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
+    needs: [vars, build-and-upload-packages]
     permissions:
-      pull-requests: write # Needed to create pull request back into main branch
+      contents: read
+      id-token: write # for get-from-vault to authenticate with Azure
+    outputs:
+      release_id: ${{ steps.vars.outputs.RELEASE_ID }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.releaseBranch }}
+          ref: ${{ needs.vars.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get public repo bot token from Azure Key Vault
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-bot-pat"
+          env-names: "PUBLIC_REPO_TOKEN"
+
+      - name: Create Draft Release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        id: release
+        env:
+          version: ${{ inputs.packageVersion }}
+          RELEASE_SHA: ${{ needs.vars.outputs.release_sha }}
+        with:
+          github-token: ${{ env.PUBLIC_REPO_TOKEN }}
+          script: |
+            const owner = 'nginx'
+            const repo = 'agent'
+            const {version, RELEASE_SHA} = process.env
+            console.log(`The release version is v${version} at ${RELEASE_SHA}`)
+
+            const releases = (await github.rest.repos.listReleases({
+              owner,
+              repo,
+              per_page: 100,
+            })).data
+
+            const latest_release = (await github.rest.repos.getLatestRelease({
+              owner,
+              repo,
+            })).data.tag_name
+
+            console.log(`The latest release was ${latest_release}`)
+
+            if (latest_release === "v"+version) {
+                core.setFailed(`A published release already exists for ${latest_release}`)
+            } else {
+                const draft = releases.find((r) => r.draft && r.tag_name === "v"+version)
+                const draft_found = !(draft === undefined)
+
+                let release
+                if (draft_found){
+                console.log("Draft release already exists. Deleting current draft release and recreating it")
+                release = (await github.rest.repos.deleteRelease({
+                    owner,
+                    repo,
+                    release_id: draft.id,
+                }))
+                }
+
+                const release_notes = (await github.rest.repos.generateReleaseNotes({
+                    owner,
+                    repo,
+                    tag_name: "v"+version,
+                    previous_tag_name: latest_release,
+                    target_commitish: RELEASE_SHA,
+                }))
+
+                const footer = `
+            ## Resources
+            - Documentation -- https://github.com/nginx/agent#readme
+                `
+
+                release = (await github.rest.repos.createRelease({
+                    owner,
+                    repo,
+                    tag_name: "v"+version,
+                    target_commitish: RELEASE_SHA,
+                    name: "v"+version,
+                    body: release_notes.data.body + footer,
+                    draft: true,
+                }))
+
+                console.log(`Release created: ${release.data.html_url}`)
+                console.log(`Release ID: ${release.data.id}`)
+                console.log(`Release notes: ${release_notes.data.body}`)
+                console.log(`Release Upload URL: ${release.data.upload_url}`)
+
+                return {
+                    version: version,
+                    release_id: release.data.id,
+                    release_upload_url: release.data.upload_url,
+                }
+            }
+
+      - name: Set Environment Variables
+        id: vars
+        run: |
+          echo "RELEASE_ID=$(echo '${{steps.release.outputs.result}}' | jq -r '.release_id')" >> $GITHUB_OUTPUT
+          cat $GITHUB_OUTPUT
+
+  tag-release:
+    name: Tag Release on nginx/agent
+    if: ${{ github.repository == vars.INTERNAL_REPOSITORY && needs.vars.outputs.tag_release == 'true' && (needs.release-draft.result == 'success' || needs.release-draft.result == 'skipped') }}
+    runs-on: ${{ vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
+    needs: [vars, build-and-upload-packages, release-draft]
+    permissions:
+      contents: read
+      id-token: write # for get-from-vault to authenticate with Azure
+    steps:
+      # persist-credentials: false so checkout's internal token header does not override PUBLIC_REPO_TOKEN on push.
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.vars.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get public repo bot token from Azure Key Vault
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-bot-pat"
+          env-names: "PUBLIC_REPO_TOKEN"
+
+      - name: Tag release
+        env:
+          VERSION: ${{ inputs.packageVersion }}
+          RELEASE_SHA: ${{ needs.vars.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "v${VERSION}" "${RELEASE_SHA}" -m "CI Autogenerated"
+          git push "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/nginx/agent.git" "refs/tags/v${VERSION}"
+
+  merge-release:
+    if: ${{ github.repository == vars.INTERNAL_REPOSITORY && needs.vars.outputs.create_pull_request == 'true' && (needs.tag-release.result == 'success' || needs.tag-release.result == 'skipped') }}
+    name: Merge release branch back into main on nginx/agent
+    runs-on: ${{ vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
+    needs: [vars, build-and-upload-packages, tag-release]
+    permissions:
+      contents: read # job-level permissions replace the workflow-level block
+      id-token: write # for get-from-vault to authenticate with Azure
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.vars.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Configure Artifactory environment
+        uses: ./.github/actions/configure-artifactory
+
+      - name: Get public repo bot token from Azure Key Vault
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-bot-pat"
+          env-names: "PUBLIC_REPO_TOKEN"
 
       - name: Create Pull Request
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RELEASE_BRANCH: ${{ inputs.releaseBranch }}
         with:
+          github-token: ${{ env.PUBLIC_REPO_TOKEN }}
           script: |
-            const { repo, owner } = context.repo;
+            const { RELEASE_BRANCH } = process.env;
             const result = await github.rest.pulls.create({
-              title: 'Merge ${{ inputs.releaseBranch }} back into main',
-              owner,
-              repo,
-              head: '${{ inputs.releaseBranch }}',
+              title: `Merge ${RELEASE_BRANCH} back into main`,
+              owner: 'nginx',
+              repo: 'agent',
+              head: RELEASE_BRANCH,
               base: 'main',
               body: [
                 'This PR was auto-generated by the release workflow.',
