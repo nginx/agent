@@ -74,8 +74,9 @@ MOCK_MANAGEMENT_PLANE_EXTERNAL_FILE_SERVER ?=
 MOCK_MANAGEMENT_PLANE_LOG_LEVEL ?= INFO
 MOCK_MANAGEMENT_PLANE_GRPC_ADDRESS ?= 127.0.0.1:0
 MOCK_MANAGEMENT_PLANE_API_ADDRESS ?= 127.0.0.1:0
-OLD_BENCHMARK_RESULTS_FILE ?= $(TEST_BUILD_DIR)/benchmark.txt
+OLD_BENCHMARK_RESULTS_FILE ?=
 BENCH_COUNT ?= 6
+BENCH_PKGS = $(shell grep -rl '^func Benchmark' --include='*_test.go' --exclude-dir=vendor --exclude-dir=.git . | xargs -n1 dirname | sort -u)
 
 uname_m    := $(shell uname -m)
 
@@ -207,10 +208,14 @@ metrics-test: $(SELECTED_PACKAGE) build-mock-management-otel-collector
 
 performance-test:
 	mkdir -p $(TEST_BUILD_DIR)
-	bash -c 'CGO_ENABLED=0 $(GOTEST) -count $(BENCH_COUNT) -timeout 6m -bench=. -benchmem -run=^$$ ./... | tee $(TEST_BUILD_DIR)/benchmark.txt; test $${PIPESTATUS[0]} -eq 0'
+	bash -c 'CGO_ENABLED=0 $(GOTEST) -count $(BENCH_COUNT) -timeout 6m -bench=. -benchmem -run=^$$ $(BENCH_PKGS) | tee $(TEST_BUILD_DIR)/benchmark.txt; test $${PIPESTATUS[0]} -eq 0'
 
 compare-performance-benchmark-results:
-	@$(GORUN) $(BENCHSTAT) base=$(OLD_BENCHMARK_RESULTS_FILE) new=$(TEST_BUILD_DIR)/benchmark.txt
+	@if [ -n "$(OLD_BENCHMARK_RESULTS_FILE)" ]; then \
+		$(GORUN) $(BENCHSTAT) base=$(OLD_BENCHMARK_RESULTS_FILE) new=$(TEST_BUILD_DIR)/benchmark.txt; \
+	else \
+		$(GORUN) $(BENCHSTAT) $(TEST_BUILD_DIR)/benchmark.txt; \
+	fi
 
 run: build ## Run code
 	@echo "🏃 Running App"

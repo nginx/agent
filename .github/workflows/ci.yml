@@ -683,13 +683,33 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          echo "::group::Run base benchmarks (${BASE_SHA:0:8})"
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           git worktree add --detach ../base "$BASE_SHA"
           trap 'git worktree remove --force ../base' EXIT
           make -C ../base performance-test BENCH_COUNT=6
-          make compare-performance-benchmark-results OLD_BENCHMARK_RESULTS_FILE=../base/build/test/benchmark.txt | tee ./build/test/benchstat.txt
+          echo "::endgroup::"
+          make compare-performance-benchmark-results OLD_BENCHMARK_RESULTS_FILE=../base/build/test/benchmark.txt \
+            | sed 's|pkg: github.com/nginx/agent/v3/|pkg: |' \
+            | tee ./build/test/benchstat.txt
           {
-            echo "## Benchmark Comparison (base \`${BASE_SHA:0:8}\` vs PR)"
+            echo "## Benchmark Comparison (\`${BASE_SHA:0:8}\` vs PR)"
+            echo ""
+            echo "_Lower is better for \`sec/op\`, \`B/op\`, and \`allocs/op\`. \`~\` means no statistically significant difference (\`p >= 0.05\`)._"
+            echo ""
+            echo '```text'
+            cat ./build/test/benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize Performance Tests
+        if: github.event_name != 'pull_request'
+        run: |
+          make compare-performance-benchmark-results \
+            | sed 's|pkg: github.com/nginx/agent/v3/|pkg: |' \
+            | tee ./build/test/benchstat.txt
+          {
+            echo "## Benchmark Summary (\`${GITHUB_SHA:0:8}\`)"
+            echo ""
             echo '```text'
             cat ./build/test/benchstat.txt
             echo '```'

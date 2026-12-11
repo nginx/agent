@@ -34,7 +34,7 @@ func BenchmarkNginxConfigParser_Parse(b *testing.B) {
 
 	for _, configFilePath := range configFilePaths {
 		func(configFilePath string) {
-			b.Run(configFilePath, func(bb *testing.B) {
+			b.Run(filepath.Base(configFilePath), func(bb *testing.B) {
 				absPath, _ := filepath.Abs(configFilePath)
 				agentConfig.AllowedDirectories = []string{
 					filepath.Dir(absPath),
