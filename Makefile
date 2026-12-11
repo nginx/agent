@@ -75,6 +75,7 @@ MOCK_MANAGEMENT_PLANE_LOG_LEVEL ?= INFO
 MOCK_MANAGEMENT_PLANE_GRPC_ADDRESS ?= 127.0.0.1:0
 MOCK_MANAGEMENT_PLANE_API_ADDRESS ?= 127.0.0.1:0
 OLD_BENCHMARK_RESULTS_FILE ?= $(TEST_BUILD_DIR)/benchmark.txt
+BENCH_COUNT ?= 6
 
 uname_m    := $(shell uname -m)
 
@@ -206,10 +207,10 @@ metrics-test: $(SELECTED_PACKAGE) build-mock-management-otel-collector
 
 performance-test:
 	mkdir -p $(TEST_BUILD_DIR)
-	bash -c 'CGO_ENABLED=0 $(GOTEST) -count 10 -timeout 6m -bench=. -benchmem -run=^$$ ./... | tee $(TEST_BUILD_DIR)/benchmark.txt; test $${PIPESTATUS[0]} -eq 0'
+	bash -c 'CGO_ENABLED=0 $(GOTEST) -count $(BENCH_COUNT) -timeout 6m -bench=. -benchmem -run=^$$ ./... | tee $(TEST_BUILD_DIR)/benchmark.txt; test $${PIPESTATUS[0]} -eq 0'
 
 compare-performance-benchmark-results:
-	@$(GORUN) $(BENCHSTAT) $(OLD_BENCHMARK_RESULTS_FILE) $(TEST_BUILD_DIR)/benchmark.txt
+	@$(GORUN) $(BENCHSTAT) base=$(OLD_BENCHMARK_RESULTS_FILE) new=$(TEST_BUILD_DIR)/benchmark.txt
 
 run: build ## Run code
 	@echo "🏃 Running App"
