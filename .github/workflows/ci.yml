@@ -34,23 +34,13 @@ jobs:
           with:
             fetch-tags: 'true'
 
-        - name: Configure Artifactory environment
+        - name: Configure Artifactory
           if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
           uses: ./.github/actions/configure-artifactory
-
-        - name: Get Artifactory credentials from Azure Key Vault
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
             vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-            secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-            env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-        - name: Configure Go Proxy
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: ./.github/actions/configure-goproxy
 
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
@@ -83,23 +73,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -142,23 +122,13 @@ jobs:
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-        - name: Configure Artifactory environment
+        - name: Configure Artifactory
           if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
           uses: ./.github/actions/configure-artifactory
-
-        - name: Get Artifactory credentials from Azure Key Vault
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
             vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-            secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-            env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-        - name: Configure Go Proxy
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: ./.github/actions/configure-goproxy
 
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
@@ -187,23 +157,13 @@ jobs:
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-        - name: Configure Artifactory environment
+        - name: Configure Artifactory
           if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
           uses: ./.github/actions/configure-artifactory
-
-        - name: Get Artifactory credentials from Azure Key Vault
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
             vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-            secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-            env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-        - name: Configure Go Proxy
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: ./.github/actions/configure-goproxy
 
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
@@ -229,23 +189,13 @@ jobs:
           with:
             fetch-tags: 'true'
 
-        - name: Configure Artifactory environment
+        - name: Configure Artifactory
           if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
           uses: ./.github/actions/configure-artifactory
-
-        - name: Get Artifactory credentials from Azure Key Vault
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
             vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-            secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-            env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-        - name: Configure Go Proxy
-          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-          uses: ./.github/actions/configure-goproxy
 
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
@@ -295,35 +245,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -375,35 +306,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -460,35 +372,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -555,35 +448,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -660,35 +534,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -755,35 +610,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -842,35 +678,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
-        with:
-          docker-repo: ${{ secrets.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ secrets.ARTIFACTORY_UBI_REPO }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
           require-docker: 'true'
-
-      - name: Login to F5 Artifactory
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_HOST }}
-          username: ${{ env.ARTIFACTORY_USER }}
-          password: ${{ env.ARTIFACTORY_TOKEN }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -51,23 +51,13 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.target-branch || github.ref_name || 'main' }}
 
-      - name: Configure Artifactory environment
+      - name: Configure Artifactory
         if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
         uses: ./.github/actions/configure-artifactory
-
-      - name: Get Artifactory credentials from Azure Key Vault
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token, artifactory-go-url-dev"
-          env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN, ARTIFACTORY_GO_URL"
-
-      - name: Configure Go Proxy
-        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
-        uses: ./.github/actions/configure-goproxy
 
       - name: Check Go version
         id: get-go-version
@@ -86,8 +76,9 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: Update vulnerable modules
+        env:
+          FIX_TARGETS: ${{ inputs.fix-targets }}
         run: |
-          FIX_TARGETS="${{ inputs.fix-targets }}"
           if [ -z "$FIX_TARGETS" ]; then
             echo "::error::No specific fix targets available — the vulnerability database entry has no fixed version. Manual remediation required."
             exit 1
@@ -128,9 +119,10 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ inputs.target-branch || github.ref_name || 'main' }}
+          VULN_COUNT: ${{ inputs.vuln-count }}
+          REMAINING: ${{ steps.verify.outputs.remaining }}
         run: |
-          BASE_BRANCH="${{ inputs.target-branch || github.ref_name || 'main' }}"
-
           # This prevents duplicate PRs on consecutive nightly runs before the fix merges.
           EXISTING=$(gh pr list \
             --base "$BASE_BRANCH" \
@@ -143,8 +135,6 @@ jobs:
           fi
 
           BRANCH="govulncheck/auto-remediate-$(date +%Y%m%d-%H%M%S)"
-          VULN_COUNT="${{ inputs.vuln-count }}"
-          REMAINING="${{ steps.verify.outputs.remaining }}"
 
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
