@@ -32,19 +32,27 @@ const createConnectionMaxElapsedTime = 0
 
 type (
 	CommandService struct {
-		commandServiceClient         mpi.CommandServiceClient
-		subscribeClient              mpi.CommandService_SubscribeClient
-		agentConfig                  *config.Config
-		isConnected                  *atomic.Bool
-		connectionResetInProgress    *atomic.Bool
-		subscribeChannel             chan *mpi.ManagementPlaneRequest
-		configApplyRequestQueue      map[string][]*mpi.ManagementPlaneRequest // key is the instance ID
-		resource                     *mpi.Resource
-		subscribeClientMutex         sync.Mutex
-		configApplyRequestQueueMutex sync.Mutex
-		resourceMutex                sync.Mutex
-		agentConfigMutex             sync.RWMutex
-		createConnectinoInProgress   sync.Mutex
+		commandServiceClient       mpi.CommandServiceClient
+		subscription               *commandSubscription
+		agentConfig                *config.Config
+		isConnected                *atomic.Bool
+		connectionResetInProgress  *atomic.Bool
+		subscribeChannel           chan *mpi.ManagementPlaneRequest
+		resource                   *mpi.Resource
+		subscribeClientMutex       sync.Mutex
+		resourceMutex              sync.Mutex
+		agentConfigMutex           sync.RWMutex
+		createConnectinoInProgress sync.Mutex
+	}
+
+	// Each subscribe stream owns its apply queue. The management plane sends
+	// the current config again when it opens a new stream.
+	commandSubscription struct {
+		client           mpi.CommandService_SubscribeClient
+		cancel           context.CancelFunc
+		done             <-chan struct{}
+		configApplyQueue map[string][]*mpi.ManagementPlaneRequest // instance ID, guarded by subscribeClientMutex
+		sendMutex        sync.Mutex
 	}
 )
 
@@ -59,7 +67,6 @@ func NewCommandService(
 		isConnected:               &atomic.Bool{},
 		connectionResetInProgress: &atomic.Bool{},
 		subscribeChannel:          subscribeChannel,
-		configApplyRequestQueue:   make(map[string][]*mpi.ManagementPlaneRequest),
 		resource:                  &mpi.Resource{},
 	}
 }
@@ -173,7 +180,7 @@ func (cs *CommandService) SendDataPlaneResponse(ctx context.Context, response *m
 	backOffCtx, backoffCancel := context.WithTimeout(ctx, cfg.Client.Backoff.MaxElapsedTime)
 	defer backoffCancel()
 
-	err := cs.handleConfigApplyResponse(ctx, response)
+	subscription, err := cs.handleConfigApplyResponse(ctx, response)
 	if err != nil {
 		return err
 	}
@@ -181,7 +188,7 @@ func (cs *CommandService) SendDataPlaneResponse(ctx context.Context, response *m
 	return backoffHelpers.WaitUntil(
 		backOffCtx,
 		cfg.Client.Backoff,
-		cs.sendDataPlaneResponseCallback(ctx, response),
+		cs.sendDataPlaneResponseCallback(ctx, subscription, response),
 	)
 }
 
@@ -235,10 +242,13 @@ func (cs *CommandService) UpdateClient(ctx context.Context, client mpi.CommandSe
 	defer cs.connectionResetInProgress.Store(false)
 
 	cs.subscribeClientMutex.Lock()
+	if cs.subscription != nil {
+		cs.subscription.cancel()
+		cs.subscription = nil
+	}
 	cs.commandServiceClient = client
-	cs.subscribeClientMutex.Unlock()
-
 	cs.isConnected.Store(false)
+	cs.subscribeClientMutex.Unlock()
 
 	_, err := cs.createConnectionCall(ctx)
 	if err != nil {
@@ -304,17 +314,25 @@ func (cs *CommandService) createConnectionCall(ctx context.Context) (*mpi.Create
 // Retry callback for sending a data plane response to the Management Plane.
 func (cs *CommandService) sendDataPlaneResponseCallback(
 	ctx context.Context,
+	subscription *commandSubscription,
 	response *mpi.DataPlaneResponse,
 ) func() error {
 	return func() error {
 		cs.subscribeClientMutex.Lock()
-		defer cs.subscribeClientMutex.Unlock()
+		current := cs.subscription
+		cs.subscribeClientMutex.Unlock()
 
-		if cs.subscribeClient == nil {
+		if subscription != nil && subscription != current {
+			return backoff.Permanent(errors.New("subscribe stream closed before the response was sent"))
+		}
+		if current == nil {
 			return errors.New("subscribe client is not initialized")
 		}
 
-		err := cs.subscribeClient.Send(response)
+		current.sendMutex.Lock()
+		defer current.sendMutex.Unlock()
+
+		err := current.client.Send(response)
 		if err != nil {
 			slog.ErrorContext(ctx, "Failed to send data plane response", "error", err)
 
@@ -328,17 +346,19 @@ func (cs *CommandService) sendDataPlaneResponseCallback(
 func (cs *CommandService) handleConfigApplyResponse(
 	ctx context.Context,
 	response *mpi.DataPlaneResponse,
-) error {
-	// Hold the lock only long enough to search the queue, extract the requests
-	// that need earlier responses, and advance the queue pointer. All I/O
-	// (gRPC sends with backoff) happens after the lock is released.
-	cs.configApplyRequestQueueMutex.Lock()
-
+) (*commandSubscription, error) {
+	cs.subscribeClientMutex.Lock()
+	subscription := cs.subscription
 	instanceID := response.GetInstanceId()
+	correlationID := response.GetMessageMeta().GetCorrelationId()
+	var queue []*mpi.ManagementPlaneRequest
+	if subscription != nil {
+		queue = subscription.configApplyQueue[instanceID]
+	}
 	indexOfConfigApplyRequest := -1
 
-	for index, configApplyRequest := range cs.configApplyRequestQueue[instanceID] {
-		if configApplyRequest.GetMessageMeta().GetCorrelationId() == response.GetMessageMeta().GetCorrelationId() {
+	for index, configApplyRequest := range queue {
+		if configApplyRequest.GetMessageMeta().GetCorrelationId() == correlationID {
 			indexOfConfigApplyRequest = index
 
 			break
@@ -346,29 +366,44 @@ func (cs *CommandService) handleConfigApplyResponse(
 	}
 
 	if indexOfConfigApplyRequest < 0 {
-		cs.configApplyRequestQueueMutex.Unlock()
+		cs.subscribeClientMutex.Unlock()
 
-		return nil
+		if response.GetRequestType() == mpi.DataPlaneResponse_CONFIG_APPLY_REQUEST {
+			slog.WarnContext(ctx, "No queued config apply request matches the response",
+				"instance_id", instanceID, "correlation_id", correlationID)
+		}
+
+		return subscription, nil
 	}
 
-	// Copy the requests that need a response (those ahead of the matched entry).
-	requestsToRespond := make([]*mpi.ManagementPlaneRequest, indexOfConfigApplyRequest)
-	copy(requestsToRespond, cs.configApplyRequestQueue[instanceID][:indexOfConfigApplyRequest])
+	requestsToRespond := queue[:indexOfConfigApplyRequest]
+	queue[indexOfConfigApplyRequest] = nil
+	pending := queue[indexOfConfigApplyRequest+1:]
+	var nextRequest *mpi.ManagementPlaneRequest
+	if len(pending) == 0 {
+		delete(subscription.configApplyQueue, instanceID)
+	} else {
+		subscription.configApplyQueue[instanceID] = pending
+		nextRequest = pending[0]
+	}
+	cs.subscribeClientMutex.Unlock()
 
-	// Advance the queue past the matched (now handled) entry.
-	cs.configApplyRequestQueue[instanceID] = cs.configApplyRequestQueue[instanceID][indexOfConfigApplyRequest+1:]
-	slog.DebugContext(ctx, "Removed config apply requests from queue", "queue", cs.configApplyRequestQueue[instanceID])
-
-	var nextPendingRequest *mpi.ManagementPlaneRequest
-	if len(cs.configApplyRequestQueue[instanceID]) > 0 {
-		nextPendingRequest = cs.configApplyRequestQueue[instanceID][0]
+	err := cs.sendEarlierConfigApplyResponses(ctx, subscription, response, requestsToRespond)
+	if nextRequest != nil {
+		cs.dispatchRequest(subscription, nextRequest)
 	}
 
-	cs.configApplyRequestQueueMutex.Unlock()
+	return subscription, err
+}
 
-	// Send responses for the earlier queued requests outside the lock.
+func (cs *CommandService) sendEarlierConfigApplyResponses(
+	ctx context.Context,
+	subscription *commandSubscription,
+	response *mpi.DataPlaneResponse,
+	requests []*mpi.ManagementPlaneRequest,
+) error {
 	cfg := cs.config()
-	for _, req := range requestsToRespond {
+	for _, req := range requests {
 		newResponse := &mpi.DataPlaneResponse{
 			MessageMeta: &mpi.MessageMeta{
 				MessageId:     id.GenerateMessageID(),
@@ -376,7 +411,7 @@ func (cs *CommandService) handleConfigApplyResponse(
 				Timestamp:     timestamppb.Now(),
 			},
 			CommandResponse: response.GetCommandResponse(),
-			InstanceId:      instanceID,
+			InstanceId:      response.GetInstanceId(),
 			RequestType:     response.GetRequestType(),
 		}
 
@@ -386,7 +421,7 @@ func (cs *CommandService) handleConfigApplyResponse(
 		err := backoffHelpers.WaitUntil(
 			backOffCtx,
 			cfg.Client.Backoff,
-			cs.sendDataPlaneResponseCallback(ctx, newResponse),
+			cs.sendDataPlaneResponseCallback(ctx, subscription, newResponse),
 		)
 		backoffCancel()
 
@@ -395,10 +430,6 @@ func (cs *CommandService) handleConfigApplyResponse(
 
 			return err
 		}
-	}
-
-	if nextPendingRequest != nil && !cs.connectionResetInProgress.Load() {
-		cs.subscribeChannel <- nextPendingRequest
 	}
 
 	return nil
@@ -438,62 +469,85 @@ func (cs *CommandService) dataPlaneHealthCallback(
 }
 
 // Retry callback for receiving messages from the Management Plane subscription.
-//
-//nolint:revive // cognitive complexity is 18
 func (cs *CommandService) receiveCallback(ctx context.Context) func() error {
 	return func() error {
+		cs.subscribeClientMutex.Lock()
 		if cs.connectionResetInProgress.Load() {
+			cs.subscribeClientMutex.Unlock()
 			slog.DebugContext(ctx, "Connection reset in progress, skipping receive from subscribe stream")
 
 			return nil
 		}
 
-		cs.subscribeClientMutex.Lock()
-
-		if cs.subscribeClient == nil {
-			if cs.commandServiceClient == nil {
-				cs.subscribeClientMutex.Unlock()
-				return errors.New("command service client is not initialized")
-			}
-
-			var err error
-			cs.subscribeClient, err = cs.commandServiceClient.Subscribe(ctx)
-			if err != nil {
-				cs.subscribeClientMutex.Unlock()
-
-				return cs.handleSubscribeError(ctx, err, "create subscribe client")
-			}
-
-			if cs.subscribeClient == nil {
-				cs.subscribeClientMutex.Unlock()
-
-				return errors.New("subscribe service client not initialized yet")
-			}
-		}
-
-		localClient := cs.subscribeClient
-		cs.subscribeClientMutex.Unlock()
-
-		request, recvError := localClient.Recv()
-		if recvError != nil {
-			cs.subscribeClientMutex.Lock()
-			cs.subscribeClient = nil
+		if subscription := cs.subscription; subscription != nil {
 			cs.subscribeClientMutex.Unlock()
 
+			return cs.receiveRequest(ctx, subscription)
+		}
+
+		if cs.commandServiceClient == nil {
+			cs.subscribeClientMutex.Unlock()
+
+			return errors.New("command service client is not initialized")
+		}
+
+		streamCtx, cancel := context.WithCancel(ctx)
+		client, err := cs.commandServiceClient.Subscribe(streamCtx)
+		if err != nil {
+			cancel()
+			cs.subscribeClientMutex.Unlock()
+
+			return cs.handleSubscribeError(ctx, err, "create subscribe client")
+		}
+
+		if client == nil {
+			cancel()
+			cs.subscribeClientMutex.Unlock()
+
+			return errors.New("subscribe service client not initialized yet")
+		}
+
+		subscription := &commandSubscription{
+			client:           client,
+			cancel:           cancel,
+			done:             streamCtx.Done(),
+			configApplyQueue: make(map[string][]*mpi.ManagementPlaneRequest),
+		}
+		cs.subscription = subscription
+		cs.subscribeClientMutex.Unlock()
+
+		return cs.receiveRequest(ctx, subscription)
+	}
+}
+
+func (cs *CommandService) receiveRequest(ctx context.Context, subscription *commandSubscription) error {
+	request, recvError := subscription.client.Recv()
+	if recvError != nil {
+		cs.subscribeClientMutex.Lock()
+		current := cs.subscription == subscription
+		if current {
+			subscription.cancel()
+			cs.subscription = nil
+		}
+		cs.subscribeClientMutex.Unlock()
+
+		if current && ctx.Err() == nil {
 			return cs.handleSubscribeError(ctx, recvError, "receive message from subscribe stream")
 		}
 
-		if cs.isValidRequest(ctx, request) {
-			switch request.GetRequest().(type) {
-			case *mpi.ManagementPlaneRequest_ConfigApplyRequest:
-				cs.queueConfigApplyRequests(ctx, request)
-			default:
-				cs.subscribeChannel <- request
-			}
-		}
-
-		return nil
+		return recvError
 	}
+
+	if cs.isValidRequest(ctx, request) {
+		switch request.GetRequest().(type) {
+		case *mpi.ManagementPlaneRequest_ConfigApplyRequest:
+			cs.queueConfigApplyRequest(ctx, subscription, request)
+		default:
+			cs.dispatchRequest(subscription, request)
+		}
+	}
+
+	return nil
 }
 
 func (cs *CommandService) handleSubscribeError(ctx context.Context, err error, errorMsg string) error {
@@ -510,22 +564,42 @@ func (cs *CommandService) handleSubscribeError(ctx context.Context, err error, e
 	return err
 }
 
-func (cs *CommandService) queueConfigApplyRequests(ctx context.Context, request *mpi.ManagementPlaneRequest) {
-	cs.configApplyRequestQueueMutex.Lock()
+func (cs *CommandService) queueConfigApplyRequest(
+	ctx context.Context, subscription *commandSubscription, request *mpi.ManagementPlaneRequest,
+) {
+	cs.subscribeClientMutex.Lock()
+	if cs.subscription != subscription {
+		cs.subscribeClientMutex.Unlock()
+
+		return
+	}
 
 	instanceID := request.GetConfigApplyRequest().GetOverview().GetConfigVersion().GetInstanceId()
-	cs.configApplyRequestQueue[instanceID] = append(cs.configApplyRequestQueue[instanceID], request)
-	shouldSend := len(cs.configApplyRequestQueue[instanceID]) == 1 && !cs.connectionResetInProgress.Load()
-	cs.configApplyRequestQueueMutex.Unlock()
+	subscription.configApplyQueue[instanceID] = append(subscription.configApplyQueue[instanceID], request)
+	firstRequest := len(subscription.configApplyQueue[instanceID]) == 1
+	cs.subscribeClientMutex.Unlock()
 
-	if shouldSend {
-		cs.subscribeChannel <- request
+	if firstRequest {
+		cs.dispatchRequest(subscription, request)
 	} else {
 		slog.DebugContext(
 			ctx,
 			"Config apply request is already in progress, queuing new config apply request",
 			"request", request,
 		)
+	}
+}
+
+func (cs *CommandService) dispatchRequest(subscription *commandSubscription, request *mpi.ManagementPlaneRequest) {
+	select {
+	case <-subscription.done:
+		return
+	default:
+	}
+
+	select {
+	case <-subscription.done:
+	case cs.subscribeChannel <- request:
 	}
 }
 
