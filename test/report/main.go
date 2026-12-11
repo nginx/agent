@@ -613,7 +613,11 @@ func main() {
 
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			fmt.Fprintf(os.Stderr, "failed to close summary file: %v\n", closeErr)
+		}
+	}()
 
 	if _, writeErr := file.WriteString(summary); writeErr != nil {
 		fmt.Fprintf(os.Stderr, "failed to write summary: %v\n", writeErr)
