@@ -1,74 +1,27 @@
 name: configure-artifactory
-description: >
-  Export and mask self-hosted runner proxy settings (always). When vault-name is
-  provided, also fetch Artifactory credentials from Azure Key Vault, configure
-  Go (GOPROXY, GOSUMDB, ephemeral NETRC in RUNNER_TEMP), and optionally configure
-  and log in to Artifactory container registries.
-author: NGINX Agent Team
-branding:
-  icon: 'cloud'
-  color: 'blue'
+description: Configure runner NO_PROXY and (when vault-name is set) Artifactory Go proxy and container registries.
 inputs:
-  client-id:
-    description: Azure Key Vault OIDC client ID
-    required: false
-    default: ''
-  tenant-id:
-    description: Azure Key Vault OIDC tenant ID
-    required: false
-    default: ''
-  vault-name:
-    description: Azure Key Vault name (omit to export runner proxy settings only)
-    required: false
-    default: ''
-  docker-repo:
-    description: Artifactory Docker Hub remote repo key (from vars.ARTIFACTORY_DOCKER_REPO)
-    required: false
-    default: ''
-  ubi-repo:
-    description: Artifactory Red Hat UBI remote repo key (from vars.ARTIFACTORY_UBI_REPO)
-    required: false
-    default: ''
-  require-docker:
-    description: "'true' to require docker-repo and ubi-repo and run docker login"
-    required: false
-    default: 'false'
+  client-id:      { required: false, default: '' }
+  tenant-id:      { required: false, default: '' }
+  vault-name:     { required: false, default: '' }
+  docker-repo:    { required: false, default: '' }
+  ubi-repo:       { required: false, default: '' }
+  require-docker: { required: false, default: 'false' }
 runs:
   using: composite
   steps:
-    - name: Export runner network settings
+    - name: Configure runner proxy
       shell: bash
       run: |
-        for pair in http_proxy:HTTP_PROXY https_proxy:HTTPS_PROXY no_proxy:NO_PROXY; do
-          v="${pair%:*}"
-          up="${pair#*:}"
-          val="${!v:-}"
-          if [ -z "$val" ]; then
-            val="${!up:-}"
-          fi
-          if [ -n "$val" ]; then
-            if [ "$v" != "no_proxy" ]; then
-              echo "::add-mask::${val}"
-            fi
-            echo "${v}=${val}"  >> "$GITHUB_ENV"
-            echo "${up}=${val}" >> "$GITHUB_ENV"
-          fi
-        done
-        # Keep traffic between test containers off the proxy
-        if [ -n "${https_proxy:-${HTTPS_PROXY:-}}" ]; then
-          merged="${no_proxy:-${NO_PROXY:-}}"
-          for extra in 127.0.0.1 localhost 169.254.169.254 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16 host.docker.internal; do
-            case ",${merged}," in
-              *",${extra},"*) ;;
-              *) merged="${merged:+${merged},}${extra}" ;;
-            esac
-          done
-          echo "no_proxy=${merged}" >> "$GITHUB_ENV"
-          echo "NO_PROXY=${merged}" >> "$GITHUB_ENV"
-          echo "Runner proxy: configured"
-        else
-          echo "Runner proxy: <none>"
-        fi
+        hp="${http_proxy:-${HTTP_PROXY:-}}"
+        hsp="${https_proxy:-${HTTPS_PROXY:-}}"
+        [ -n "${hp}${hsp}" ] || exit 0
+        np="${no_proxy:-${NO_PROXY:-}}"
+        # Keep container, loopback, and cloud metadata traffic off the proxy
+        np="${np:+${np},}127.0.0.1,localhost,169.254.169.254,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16,host.docker.internal"
+        [ -z "$hp" ]  || { echo "::add-mask::${hp}";  printf 'http_proxy=%s\nHTTP_PROXY=%s\n'   "$hp"  "$hp"  >> "$GITHUB_ENV"; }
+        [ -z "$hsp" ] || { echo "::add-mask::${hsp}"; printf 'https_proxy=%s\nHTTPS_PROXY=%s\n' "$hsp" "$hsp" >> "$GITHUB_ENV"; }
+        printf 'no_proxy=%s\nNO_PROXY=%s\n' "$np" "$np" >> "$GITHUB_ENV"
 
     - name: Get Artifactory credentials from Azure Key Vault
       if: ${{ inputs.vault-name != '' }}
@@ -84,62 +37,38 @@ runs:
       if: ${{ inputs.vault-name != '' }}
       shell: bash
       env:
-        AF_USER: ${{ env.ARTIFACTORY_USER }}
-        AF_TOKEN: ${{ env.ARTIFACTORY_TOKEN }}
-        AF_GO_URL: ${{ env.ARTIFACTORY_GO_URL }}
         DOCKER_REPO: ${{ inputs.docker-repo }}
         UBI_REPO: ${{ inputs.ubi-repo }}
         REQUIRE_DOCKER: ${{ inputs.require-docker }}
       run: |
         set -euo pipefail
-        GO_URL="${AF_GO_URL#https://}"
-        GO_URL="${GO_URL#http://}"
-        GO_URL="${GO_URL%/}"
-        AF_HOST="${GO_URL%%/*}"
+        : "${ARTIFACTORY_USER:?}" "${ARTIFACTORY_TOKEN:?}" "${ARTIFACTORY_GO_URL:?}"
+        [ "$REQUIRE_DOCKER" != "true" ] || : "${DOCKER_REPO:?}" "${UBI_REPO:?}"
 
-        missing=()
-        if [ -z "$AF_USER" ]; then missing+=("ARTIFACTORY_USER"); fi
-        if [ -z "$AF_TOKEN" ]; then missing+=("ARTIFACTORY_TOKEN"); fi
-        if [ -z "$AF_HOST" ] || [ "$AF_HOST" = "$GO_URL" ]; then missing+=("ARTIFACTORY_GO_URL"); fi
-        if [ "$REQUIRE_DOCKER" = "true" ]; then
-          if [ -z "$DOCKER_REPO" ]; then missing+=("ARTIFACTORY_DOCKER_REPO"); fi
-          if [ -z "$UBI_REPO" ]; then missing+=("ARTIFACTORY_UBI_REPO"); fi
-        fi
-        if [ ${#missing[@]} -ne 0 ]; then
-          echo "::error::Artifactory NOT configured (${missing[*]})" >&2
-          exit 1
-        fi
+        go_url="${ARTIFACTORY_GO_URL#http://}"; go_url="${go_url#https://}"; go_url="${go_url%/}"
+        host="${go_url%%/*}"
+        [ "$host" != "$go_url" ] || { echo "::error::ARTIFACTORY_GO_URL must include repo path" >&2; exit 1; }
+        printf '::add-mask::%s\n::add-mask::%s\n' "$host" "$go_url"
 
-        # get-from-vault masks the full secret string, not derived host/URL substrings.
-        echo "::add-mask::${AF_TOKEN}"
-        echo "::add-mask::${AF_HOST}"
-        echo "::add-mask::${GO_URL}"
-
-        # Write to RUNNER_TEMP (auto-wiped after each job) instead of $HOME/.netrc on shared runners.
+        # Ephemeral netrc in RUNNER_TEMP (auto-wiped after job) instead of $HOME/.netrc.
         umask 077
-        netrc_file="$(mktemp "${RUNNER_TEMP:-/tmp}/netrc.XXXXXX")"
-        printf 'machine %s\nlogin %s\npassword %s\n' "$AF_HOST" "$AF_USER" "$AF_TOKEN" > "$netrc_file"
-        echo "NETRC=${netrc_file}" >> "$GITHUB_ENV"
-
-        GO_REPO_URL="https://${GO_URL}"
-        echo "GOPROXY=${GO_REPO_URL}" >> "$GITHUB_ENV"
-        # Fetch checksums through Artifactory; the sum.golang.org key still verifies them.
-        echo "GOSUMDB=sum.golang.org ${GO_REPO_URL}/sumdb/sum.golang.org" >> "$GITHUB_ENV"
-        echo "Configured Artifactory Go proxy and checksum DB"
+        netrc="$(mktemp "${RUNNER_TEMP:-/tmp}/netrc.XXXXXX")"
+        printf 'machine %s\nlogin %s\npassword %s\n' "$host" "$ARTIFACTORY_USER" "$ARTIFACTORY_TOKEN" > "$netrc"
+        {
+          echo "NETRC=${netrc}"
+          echo "GOPROXY=https://${go_url}"
+          echo "GOSUMDB=sum.golang.org https://${go_url}/sumdb/sum.golang.org"
+        } >> "$GITHUB_ENV"
 
         if [ -n "$DOCKER_REPO" ]; then
-          DOCKER_REG="${AF_HOST}/${DOCKER_REPO#/}"
-          echo "::add-mask::${DOCKER_REG}"
-          echo "DOCKER_REGISTRY=${DOCKER_REG}" >> "$GITHUB_ENV"
-          echo "DOCKER_REGISTRY_HOST=${AF_HOST}" >> "$GITHUB_ENV"
-          echo "TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=${DOCKER_REG}" >> "$GITHUB_ENV"
-          echo "Configured Artifactory Docker registry"
+          reg="${host}/${DOCKER_REPO#/}"
+          echo "::add-mask::${reg}"
+          printf 'DOCKER_REGISTRY=%s\nDOCKER_REGISTRY_HOST=%s\nTESTCONTAINERS_HUB_IMAGE_NAME_PREFIX=%s\n' "$reg" "$host" "$reg" >> "$GITHUB_ENV"
         fi
         if [ -n "$UBI_REPO" ]; then
-          UBI_REG="${AF_HOST}/${UBI_REPO#/}"
-          echo "::add-mask::${UBI_REG}"
-          echo "UBI_REGISTRY=${UBI_REG}" >> "$GITHUB_ENV"
-          echo "Configured Artifactory UBI registry"
+          ubi="${host}/${UBI_REPO#/}"
+          echo "::add-mask::${ubi}"
+          echo "UBI_REGISTRY=${ubi}" >> "$GITHUB_ENV"
         fi
 
     - name: Login to F5 Artifactory
