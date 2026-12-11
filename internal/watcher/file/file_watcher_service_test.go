@@ -230,14 +230,27 @@ func TestFileWatcherService_Watch(t *testing.T) {
 	fileWatcherService := NewFileWatcherService(agentConfig)
 	go fileWatcherService.Watch(ctx, channel)
 
-	time.Sleep(100 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		fileWatcherService.mu.Lock()
+		defer fileWatcherService.mu.Unlock()
+
+		return fileWatcherService.watcher != nil
+	}, time.Second, 10*time.Millisecond)
 
 	fileWatcherService.Update(ctx, &model.NginxConfigContext{
 		Includes: []string{filepath.Join(testDirectory, "*.conf")},
 	})
 
+	// Drain initial watcher-add notification before creating test files.
+	select {
+	case <-channel:
+	case <-time.After(time.Second):
+		t.Fatal("Expected initial file update event")
+	}
+
 	file, err := os.CreateTemp(testDirectory, "test.conf")
 	require.NoError(t, err)
+	require.NoError(t, file.Close())
 	defer os.Remove(file.Name())
 
 	t.Run("Test 1: File updated", func(t *testing.T) {
@@ -255,7 +268,7 @@ func TestFileWatcherService_Watch(t *testing.T) {
 		select {
 		case fileUpdate := <-channel:
 			assert.NotNil(t, fileUpdate.CorrelationID)
-		case <-time.After(150 * time.Millisecond):
+		case <-time.After(time.Second):
 			t.Fatalf("Expected file update event")
 		}
 	})
