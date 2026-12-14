@@ -12,7 +12,6 @@ RUN set -x \
     && adduser -S -D -H -u 101 -h /var/cache/nginx -s /sbin/nologin -G nginx -g nginx nginx \
     && apk add --no-cache ca-certificates \
                           curl \
-                          openssl \
                           bash \
                           procps \
                           nginx

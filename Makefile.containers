@@ -47,8 +47,10 @@ ifeq ($(OS_RELEASE), suse)
 CONTAINER_REGISTRY = registry.suse.com
 endif
 
+# Local builds pull UBI from Red Hat; internal CI overrides UBI_REGISTRY via Artifactory.
 ifeq ($(OS_RELEASE), redhatenterprise)
-CONTAINER_REGISTRY = registry.access.redhat.com
+UBI_REGISTRY ?= registry.access.redhat.com
+CONTAINER_REGISTRY = $(UBI_REGISTRY)
 BASE_IMAGE = $(CONTAINER_REGISTRY)/ubi$(OS_VERSION)/ubi:latest
 endif
 

@@ -97,8 +97,8 @@ func (s *ConfigApplyUnreferencedFilesTestSuite) TestConfigApply_Test1_TestSubDir
 	}
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)
@@ -145,8 +145,8 @@ func (s *ConfigApplyUnreferencedFilesTestSuite) TestConfigApply_Test2_TestUpdate
 	manifestFiles := utils.ManifestFiles()
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)
@@ -195,8 +195,8 @@ func (s *ConfigApplyUnreferencedFilesTestSuite) TestConfigApply_Test3_TestDelete
 	manifestFiles := utils.ManifestFiles()
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)
@@ -234,8 +234,8 @@ func (s *ConfigApplyUnreferencedFilesTestSuite) TestConfigApply_Test4_TestDelete
 	delete(manifestFiles, "/etc/nginx/test/unreferenced_file.conf")
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)
@@ -298,8 +298,8 @@ func (s *ConfigApplyUnreferencedFilesTestSuite) TestConfigApply_Test5_TestUnrefe
 	}
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)

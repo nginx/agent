@@ -20,13 +20,13 @@ permissions:
 
 env:
   NFPM_VERSION: 'v2.35.3'
-  GOPROXY: "proxy.golang.org,direct"
 
 jobs:
   cache-dependencies:
     name: Cache Dependencies
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     if: github.ref == 'refs/heads/main'
     steps:
@@ -34,16 +34,14 @@ jobs:
           with:
             fetch-tags: 'true'
 
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -68,21 +66,21 @@ jobs:
 
   lint:
     name: Lint
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -97,15 +95,19 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
+          # Build from source via Artifactory GOPROXY on internal runs; use release binary on public/PRs
+          install-mode: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && 'goinstall' || 'binary' }}
           skip-cache: true
 
   vulnerability-scan:
     name: Vulnerability Scan
     uses: ./.github/workflows/vulncheck.yml
     permissions:
-      contents: write # required by vulncheck.yml action 'remediate' job
-      pull-requests: write # required by vulncheck.yml action 'remediate' job
+      contents: read
+      pull-requests: read
       security-events: write # for reporting vulnerabilities via code-scanning API
+      id-token: write # for OIDC authentication
+    secrets: inherit
     with:
       # Use PR head SHA for pull requests (supports PRs from forks).
       # Fallback to ref name for other contexts.
@@ -113,21 +115,21 @@ jobs:
 
   unit-test:
     name: Unit Tests
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-')&& !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -148,21 +150,21 @@ jobs:
 
   race-condition-test:
     name: Unit tests with race condition detection
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -178,23 +180,23 @@ jobs:
 
   build-unsigned-snapshot:
     name: Build Unsigned Snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             fetch-tags: 'true'
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -227,8 +229,9 @@ jobs:
   integration-tests:
     name: Integration Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -241,16 +244,18 @@ jobs:
           version: "3.24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -283,8 +288,9 @@ jobs:
   upgrade-tests:
     name: Upgrade Tests
     needs: build-unsigned-snapshot
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -299,16 +305,18 @@ jobs:
           #  version: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -342,8 +350,9 @@ jobs:
     name: Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -362,16 +371,18 @@ jobs:
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -407,8 +418,9 @@ jobs:
     name: Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -435,17 +447,18 @@ jobs:
           path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
 
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -499,8 +512,9 @@ jobs:
     name: Metrics Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -519,16 +533,18 @@ jobs:
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -564,8 +580,9 @@ jobs:
     name: Metrics Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -592,16 +609,18 @@ jobs:
             path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -651,23 +670,25 @@ jobs:
 
   performance-tests:
     name: Performance Tests
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     needs: build-unsigned-snapshot
     permissions:
       id-token: write # for OIDC authentication
       contents: write # Needed for pushing benchmark results to github branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
@@ -688,11 +709,12 @@ jobs:
           tool: 'go'
           output-file-path: ./build/test/benchmark.txt
           benchmark-data-dir-path: ""
-          # Set auto-push to false since GitHub API token is not given
+          # Token is needed to fetch gh-pages-branch from a private repo; pushing is done in the next step
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: false
           alert-threshold: '220%'
           gh-pages-branch: "benchmark-results"
           fail-on-alert: true
       - name: Push benchmark result
         if:  ${{ success() && github.ref_name == 'main'}}
-        run: git push 'https://github-actions:${{ secrets.GITHUB_TOKEN }}@github.com/nginx/agent.git' benchmark-results:benchmark-results
+        run: git push 'https://github-actions:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git' benchmark-results:benchmark-results

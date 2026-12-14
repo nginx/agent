@@ -22,9 +22,7 @@ RUN --mount=type=secret,id=nginx-crt,dst=nginx-repo.crt \
                         ca-certificates \
                         gpg \
                         lsb-release \
-                        git \
                         wget \
-                        make \
 # Install the latest release of NGINX Plus and/or NGINX Plus modules
 # Uncomment individual modules if necessary
 # Use versioned packages over defaults to specify a release
@@ -44,9 +42,6 @@ RUN --mount=type=secret,id=nginx-crt,dst=nginx-repo.crt \
     && apt-get install --no-install-recommends --no-install-suggests -y \
                         $nginxPackages \
                         curl \
-                        gettext-base \
-                        jq \
-                        gnupg2 \
     && apt-get remove --purge -y lsb-release \
     && apt-get remove --purge --auto-remove -y && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx-plus.list \
     && rm -rf /etc/apt/apt.conf.d/90nginx /etc/ssl/nginx

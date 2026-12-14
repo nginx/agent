@@ -25,9 +25,7 @@ RUN --mount=type=secret,id=nginx-crt,dst=nginx-repo.crt \
                         gnupg1 \
                         lsb-release \
                         apt-transport-https \
-                        git \
                         wget \
-                        make \
                         gnupg2 \
                         ubuntu-keyring \
     && wget -qO - https://cs.nginx.com/static/keys/app-protect-security-updates.key | gpg --dearmor | tee /usr/share/keyrings/app-protect-security-updates.gpg >/dev/null \
@@ -64,8 +62,6 @@ RUN --mount=type=secret,id=nginx-crt,dst=nginx-repo.crt \
     && apt-get install --no-install-recommends --no-install-suggests -y \
                         $nginxPackages \
                         curl \
-                        gettext-base \
-                        jq \
     && apt-get remove --purge -y lsb-release \
     && apt-get remove --purge --auto-remove -y && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx-plus.list /etc/apt/sources.list.d/nginx-app-protect.list \
     && rm -rf /etc/apt/apt.conf.d/90nginx /etc/ssl/nginx

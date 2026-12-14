@@ -94,8 +94,8 @@ func (s *ConfigApplyTestSuite) TestConfigApply_Test1_TestNoConfigChanges() {
 	}
 
 	if os.Getenv("IMAGE_PATH") == "/nginx-plus/agent" {
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "/SWXYYenb2EcJNg6fiuzlkdj91nBdsMdF1vLm7Wybvc="
-		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1218
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Hash = "Hu2rWo0djC2BfDDbKMbrD6HEgcw92rtwmsJ3EHNooZY="
+		manifestFiles["/etc/nginx/nginx.conf"].ManifestFileMeta.Size = 1260
 	}
 
 	utils.CheckManifestFile(s.T(), utils.Container, manifestFiles)
