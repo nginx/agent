@@ -27,7 +27,7 @@ permissions:
 jobs:
   checks:
     name: Checks and variables
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     outputs:
       docs_only: ${{ github.event.pull_request && steps.docs.outputs.docs_only == 'true' }}
     steps:

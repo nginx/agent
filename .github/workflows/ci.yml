@@ -14,26 +14,19 @@ on:
     - opened
     - reopened
     - synchronize
-  workflow_dispatch:
-    inputs:
-      image_registry:
-        description: 'Override target container registry (defaults to repo variables)'
-        type: string
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
 env:
   NFPM_VERSION: 'v2.35.3'
-  GOPROXY: "proxy.golang.org,direct"
 
 jobs:
   cache-dependencies:
     name: Cache Dependencies
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     if: github.ref == 'refs/heads/main'
     steps:
@@ -41,16 +34,14 @@ jobs:
           with:
             fetch-tags: 'true'
 
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -62,41 +53,61 @@ jobs:
             done
         - name: Setup Build Environment
           run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${{ env.NFPM_VERSION }}
+        - name: Fix golang dependency permissions
+          run: chmod -R 0755 ~/go/pkg/mod ~/.cache/go-build
+        - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+            path: |
+              ~/.cache/go-build
+              ~/go/pkg/mod
+            key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+            restore-keys: |
+              ${{ runner.os }}-go-
 
   lint:
     name: Lint
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Lint Go
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
+          # Build from source via Artifactory GOPROXY on internal runs; use release binary on public/PRs
+          install-mode: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && 'goinstall' || 'binary' }}
           skip-cache: true
 
   vulnerability-scan:
     name: Vulnerability Scan
     uses: ./.github/workflows/vulncheck.yml
     permissions:
-      contents: write # required by vulncheck.yml action 'remediate' job
-      pull-requests: write # required by vulncheck.yml action 'remediate' job
+      contents: read
+      pull-requests: read
       security-events: write # for reporting vulnerabilities via code-scanning API
+      id-token: write # for OIDC authentication
+    secrets: inherit
     with:
       # Use PR head SHA for pull requests (supports PRs from forks).
       # Fallback to ref name for other contexts.
@@ -104,25 +115,31 @@ jobs:
 
   unit-test:
     name: Unit Tests
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-')&& !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
             cache: true
+        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+            path: |
+              ~/.cache/go-build
+              ~/go/pkg/mod
+            key: ${{ runner.os }}-go-
         - name: Run Unit Tests
           run: make unit-test
         - name: Uplaod Test Coverage
@@ -133,47 +150,53 @@ jobs:
 
   race-condition-test:
     name: Unit tests with race condition detection
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
             cache: true
+        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+            path: |
+              ~/.cache/go-build
+              ~/go/pkg/mod
+            key: ${{ runner.os }}-go-
         - name: Run unit tests with race condition detection
           run: make race-condition-test
 
   build-unsigned-snapshot:
     name: Build Unsigned Snapshot
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             fetch-tags: 'true'
-        - name: Get Secrets from Azure Key Vault
-          if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-          uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+        - name: Configure Artifactory
+          if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+          uses: ./.github/actions/configure-artifactory
           with:
             client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
             tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-            vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-            secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-        - name: Configure Go Proxy
-          uses: ./.github/actions/configure-goproxy
+            vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+
         - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
           with:
             go-version-file: 'go.mod'
@@ -185,6 +208,14 @@ jobs:
             done
         - name: Setup Build Environment
           run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${{ env.NFPM_VERSION }}
+        - name: Fix golang dependency permissions
+          run: chmod -R 0755 ~/go/pkg/mod ~/.cache/go-build
+        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+            path: |
+              ~/.cache/go-build
+              ~/go/pkg/mod
+            key: ${{ runner.os }}-go-
         - name: Build Packages
           run: |
               make clean local-deb-package local-rpm-package local-apk-package
@@ -198,8 +229,9 @@ jobs:
   integration-tests:
     name: Integration Tests
     needs: build-unsigned-snapshot
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -212,20 +244,28 @@ jobs:
           version: "3.24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -248,8 +288,9 @@ jobs:
   upgrade-tests:
     name: Upgrade Tests
     needs: build-unsigned-snapshot
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
@@ -264,20 +305,28 @@ jobs:
           #  version: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -301,115 +350,125 @@ jobs:
     name: Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          # Floating tags track the latest NGINX stable/mainline and base OS releases.
-          - tag: "stable"
+          - image: "bookworm"
+            version: "stable"
             release: "debian"
-          - tag: "mainline"
+          - image: "bookworm"
+            version: "mainline"
             release: "debian"
-          - tag: "stable-alpine"
+          - image: "alpine"
+            version: "stable"
             release: "alpine"
-          - tag: "mainline-alpine"
+          - image: "alpine"
+            version: "mainline"
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nginx-agent-unsigned-snapshots
           path: build
 
-      - name: Sync Staging Registry Credentials
-        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
-        with:
-          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-pkg-jwt"
-
-      - name: Login to Staging Docker Registry
-        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY }}
-          username: ${{ env.NGINX_PKG_JWT }}
-          password: "none"
-
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
-          TAG="${{ matrix.container.tag }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
-          make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
+          CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
+          TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
+          make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
 
   official-plus-image-integration-tests:
     name: Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          # Bare OS tags track the latest NGINX Plus CR; r37.0-* tracks the current annual LTS.
-          - tag: "alpine"
-            release: "alpine"
-            path: "/nginx-plus/agent"
-          - tag: "r37.0-alpine"
-            release: "alpine"
-            path: "/nginx-plus/agent"
-          - tag: "debian"
-            release: "debian"
-            path: "/nginx-plus/agent"
-          - tag: "r37.0-debian"
-            release: "debian"
-            path: "/nginx-plus/agent"
+        - image: "alpine"
+          version: "3.22"
+          plus: "r35"
+          release: "alpine"
+          path: "/nginx-plus/agent"
+        - image: "alpine"
+          version: "3.21"
+          plus: "r34"
+          release: "alpine"
+          path: "/nginx-plus/agent"
+        - image: "debian"
+          version: "bookworm"
+          plus: "r35"
+          release: "debian"
+          path: "/nginx-plus/agent"
+        - image: "debian"
+          version: "bookworm"
+          plus: "r34"
+          release: "debian"
+          path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
 
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
 
       - name: Sync NGINX Plus License
         if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
@@ -429,138 +488,149 @@ jobs:
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}
+          registry: ${{ env.NGINX_PRIVATE_REGISTRY_URL }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}" \
-          TAG="${{ matrix.container.tag }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
+          TAG="${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT='${{ env.NGINX_PKG_JWT }}' \
-            make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
+            make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
 
   oss-metrics-tests:
     name: Metrics Integration Tests - Official OSS Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          # Floating tags track the latest NGINX stable/mainline and base OS releases.
-          - tag: "stable"
+          - image: "bookworm"
+            version: "stable"
             release: "debian"
-          - tag: "mainline"
+          - image: "bookworm"
+            version: "mainline"
             release: "debian"
-          - tag: "stable-alpine"
+          - image: "alpine"
+            version: "stable"
             release: "alpine"
-          - tag: "mainline-alpine"
+          - image: "alpine"
+            version: "mainline"
             release: "alpine"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nginx-agent-unsigned-snapshots
           path: build
 
-      - name: Sync Staging Registry Credentials
-        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
-        with:
-          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          secret-names: "nginx-pkg-jwt"
-
-      - name: Login to Staging Docker Registry
-        if: ${{ (inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com') != 'docker-registry.nginx.com' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY }}
-          username: ${{ env.NGINX_PKG_JWT }}
-          password: "none"
-
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
-          TAG="${{ matrix.container.tag }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
-          make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
+          CONTAINER_NGINX_IMAGE_REGISTRY="docker-registry.nginx.com" \
+          TAG="${{ matrix.container.version }}-${{ matrix.container.image }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" \
+          make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
 
   plus-metrics-tests:
     name: Metrics Integration Tests - Official Plus Images
     needs: build-unsigned-snapshot
     if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
     strategy:
       matrix:
         container:
-          # Bare OS tags track the latest NGINX Plus CR; r37.0-* tracks the current annual LTS.
-          - tag: "alpine"
+          - image: "alpine"
+            version: "3.22"
+            plus: "r35"
             release: "alpine"
             path: "/nginx-plus/agent"
-          - tag: "r37.0-alpine"
+          - image: "alpine"
+            version: "3.21"
+            plus: "r34"
             release: "alpine"
             path: "/nginx-plus/agent"
-          - tag: "debian"
+          - image: "debian"
+            version: "bookworm"
+            plus: "r35"
             release: "debian"
             path: "/nginx-plus/agent"
-          - tag: "r37.0-debian"
+          - image: "debian"
+            version: "bookworm"
+            plus: "r34"
             release: "debian"
             path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Download Packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -578,49 +648,57 @@ jobs:
       - name: Login to Docker Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}
+          registry: ${{ env.NGINX_PRIVATE_REGISTRY_URL }}
           username: ${{ env.NGINX_PKG_JWT }}
           password: "none"
 
       - name: Create Results Directory
-        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}
+        run: mkdir -p ${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{matrix.container.image}}-${{matrix.container.version}}
 
       - name: Run Integration Tests
         run: |
-          CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_PRIVATE_REGISTRY || env.NGINX_PRIVATE_REGISTRY_URL }}" \
-          TAG="${{ matrix.container.tag }}" \
-          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
+          CONTAINER_NGINX_IMAGE_REGISTRY="${{ env.NGINX_PRIVATE_REGISTRY_URL }}" \
+          TAG="${{ matrix.container.plus }}-${{ matrix.container.image }}-${{ matrix.container.version }}" \
+          OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.version }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT="${{ env.NGINX_PKG_JWT }}" \
-            make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
+            make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
           exit "${PIPESTATUS[0]}"
 
       - name: Format Results
         if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
 
   performance-tests:
     name: Performance Tests
-    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
     needs: build-unsigned-snapshot
     permissions:
       id-token: write # for OIDC authentication
       contents: write # Needed for pushing benchmark results to github branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Secrets from Azure Key Vault
-        if: ${{ !github.event.pull_request.head.repo.fork && !startsWith(github.head_ref, 'dependabot-') && !startsWith(github.head_ref, 'renovate/') }}
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+
+      - name: Configure Artifactory
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/configure-artifactory
         with:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
-          vault-name: ${{ secrets.AZ_KEYVAULT_AGENT }}
-          secret-names: "artifactory-user, artifactory-token, artifactory-url-dev"
-      - name: Configure Go Proxy
-        uses: ./.github/actions/configure-goproxy
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
+          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
+          require-docker: 'true'
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-
       - name: Run Performance Tests
         run: |
           make performance-test
@@ -631,11 +709,12 @@ jobs:
           tool: 'go'
           output-file-path: ./build/test/benchmark.txt
           benchmark-data-dir-path: ""
-          # Set auto-push to false since GitHub API token is not given
+          # Token is needed to fetch gh-pages-branch from a private repo; pushing is done in the next step
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: false
           alert-threshold: '220%'
           gh-pages-branch: "benchmark-results"
           fail-on-alert: true
       - name: Push benchmark result
         if:  ${{ success() && github.ref_name == 'main'}}
-        run: git push 'https://github-actions:${{ secrets.GITHUB_TOKEN }}@github.com/nginx/agent.git' benchmark-results:benchmark-results
+        run: git push 'https://github-actions:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git' benchmark-results:benchmark-results
