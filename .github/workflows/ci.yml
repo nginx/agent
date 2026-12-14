@@ -241,7 +241,7 @@ jobs:
         - image: "redhatenterprise"
           version: "9"
         - image: "alpine"
-          version: "3.24"
+          version: "3.25"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -300,7 +300,7 @@ jobs:
           - image: "redhatenterprise"
             version: "9"
           - image: "alpine"
-            version: "3.23"
+            version: "3.24"
           #- image: "oraclelinux"
           #  version: "8"
     steps:
