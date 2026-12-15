@@ -64,6 +64,25 @@ You can install **NGINX Agent** using one of the following methods:
    Access detailed instructions to install or upgrade NGINX Agent v3 from the official F5 documentation:  
    [NGINX Agent Installation Guide](https://docs.f5.com/nginx-one-console/agent/install-upgrade/)
 
+### Docker images
+
+Pre-built NGINX Open Source images with NGINX Agent v3 are available at `docker-registry.nginx.com/nginx/agentv3`:
+
+```sh
+docker pull docker-registry.nginx.com/nginx/agentv3:latest
+```
+
+Essential tags to get started:
+
+| Tag | Description |
+| --- | --- |
+| `latest` | Latest NGINX mainline (Debian) with NGINX Agent v3 |
+| `alpine` | Latest NGINX mainline (Alpine) with NGINX Agent v3 |
+| `stable` | Latest NGINX stable (Debian) with NGINX Agent v3 |
+| `stable-alpine` | Latest NGINX stable (Alpine) with NGINX Agent v3 |
+
+Explicit `mainline` / `mainline-alpine` tags and pinned NGINX version tags (for example `1.30` or `1.30-alpine`) are also available.
+
 ## Quick configuration
 
 By default, the agent reads `/etc/nginx-agent/nginx-agent.conf` (or `./nginx-agent.conf` when running locally). A minimal config to connect to a management server looks like:
