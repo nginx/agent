@@ -1,36 +1,40 @@
-# Config Apply States 
+# Config Apply States
+
+During a [config apply](config_apply.md), NGINX Agent sends one or more `DataPlaneResponse` messages back to the management server so it can track progress and see the exact failure reason.
+
+## What each status means
+
+| Status | Where it lives | Meaning |
+| --- | --- | --- |
+| `COMMAND_STATUS_IN_PROGRESS` | Internal to the agent | Work is underway (applying config or rolling back). Not sent as a final result. |
+| `COMMAND_STATUS_OK` | Sent to management server | Config apply succeeded (or no files needed to change). |
+| `COMMAND_STATUS_ERROR` | Sent to management server | A step failed and the agent is reporting the specific error before finishing (for example, apply failed and rollback is starting, or rollback itself failed). |
+| `COMMAND_STATUS_FAILURE` | Sent to management server | Final result: the requested config apply did not succeed. The message states whether rollback succeeded or failed. |
+
+## Possible status sequences
+
 ```mermaid
-
 flowchart TB
- subgraph subGraph0["Legend"]
-        13["Internal Agent Status"]
-        14["Data Plane Response Status"]
-  end
-    0["COMMAND_STATUS_IN_PROGRESS"] --> 1["COMMAND_STATUS_OK"]
-    2["COMMAND_STATUS_IN_PROGRESS"] --> 3["COMMAND_STATUS_FAILURE"]
-    4["COMMAND_STATUS_IN_PROGRESS"] --> 5["COMMAND_STATUS_ERROR"]
-    5 --> 6["COMMAND_STATUS_IN_PROGRESS"]
-    6 --> 7["COMMAND_STATUS_FAILURE"]
-    8["COMMAND_STATUS_IN_PROGRESS"] --> 9["COMMAND_STATUS_ERROR"]
-    9 --> 10["COMMAND_STATUS_IN_PROGRESS"]
-    10 --> 11["COMMAND_STATUS_ERROR"]
-    11 --> 12["COMMAND_STATUS_FAILURE"]
-    style 0 fill:#FFF9C4,color:#000000
-    style 1 fill:#BBDEFB,color:#000000
-    style 2 fill:#FFF9C4,color:#000000
-    style 3 fill:#BBDEFB,color:#000000
-    style 4 fill:#FFF9C4,color:#000000
-    style 5 fill:#BBDEFB,color:#000000
-    style 6 fill:#FFF9C4,color:#000000
-    style 7 fill:#BBDEFB,color:#000000
-    style 8 fill:#FFF9C4,color:#000000
-    style 9 fill:#BBDEFB,color:#000000
-    style 10 fill:#FFF9C4,color:#000000
-    style 11 fill:#BBDEFB,color:#000000
-    style 12 fill:#BBDEFB,color:#000000
-    style 13 fill:#FFF9C4,color:#000000
-    style 14 fill:#BBDEFB,color:#000000
-    style subGraph0 stroke:#000000
+    subgraph S1["1. Success (or no changes)"]
+        A1["Internal: IN_PROGRESS"] --> A2["Response: COMMAND_STATUS_OK"]
+    end
 
+    subgraph S2["2. Failed before writing files"]
+        B1["Internal: IN_PROGRESS"] --> B2["Response: COMMAND_STATUS_FAILURE"]
+    end
 
+    subgraph S3["3. Apply failed, rollback succeeded"]
+        C1["Internal: IN_PROGRESS"] --> C2["Response: COMMAND_STATUS_ERROR<br/>(apply failed, rolling back)"]
+        C2 --> C3["Internal: IN_PROGRESS<br/>(rolling back)"]
+        C3 --> C4["Response: COMMAND_STATUS_FAILURE<br/>(rollback successful)"]
+    end
+
+    subgraph S4["4. Apply failed, rollback also failed"]
+        D1["Internal: IN_PROGRESS"] --> D2["Response: COMMAND_STATUS_ERROR<br/>(apply failed, rolling back)"]
+        D2 --> D3["Internal: IN_PROGRESS<br/>(rolling back)"]
+        D3 --> D4["Response: COMMAND_STATUS_ERROR<br/>(rollback failed)"]
+        D4 --> D5["Response: COMMAND_STATUS_FAILURE<br/>(apply & rollback failed)"]
+    end
 ```
+
+> Note: When a file-write error triggers rollback (before NGINX validation/reload) and restoring files fails, the agent skips the second `COMMAND_STATUS_ERROR` and sends `COMMAND_STATUS_FAILURE` directly with both errors combined.
