@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	tcLog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -61,6 +62,29 @@ func startContainerFromDockerfile(
 	require.NoError(tb, err)
 
 	return container
+}
+
+// logInstalledVersions logs the nginx and agent versions in the container; test/report lists them in the step summary.
+func logInstalledVersions(ctx context.Context, tb testing.TB, container testcontainers.Container) {
+	tb.Helper()
+
+	nginx := strings.TrimPrefix(execOutput(ctx, container, "nginx", "-v"), "nginx version: ")
+	agent := strings.TrimPrefix(execOutput(ctx, container, "nginx-agent", "--version"), "nginx-agent version ")
+	tb.Logf("Installed versions: %s, nginx-agent %s", nginx, agent)
+}
+
+// execOutput returns the trimmed combined output of cmd, or "unknown" if it fails; it never fails the test.
+func execOutput(ctx context.Context, container testcontainers.Container, cmd ...string) string {
+	exitCode, out, err := container.Exec(ctx, cmd, tcexec.Multiplexed())
+	if err != nil || exitCode != 0 {
+		return "unknown"
+	}
+	buf, err := io.ReadAll(out)
+	if err != nil {
+		return "unknown"
+	}
+
+	return strings.TrimSpace(string(buf))
 }
 
 func matchingLogLines(logs, substr string) []string {
@@ -205,7 +229,10 @@ func StartContainer(
 		Env:   env,
 	}
 
-	return startContainerFromDockerfile(ctx, tb, req)
+	container := startContainerFromDockerfile(ctx, tb, req)
+	logInstalledVersions(ctx, tb, container)
+
+	return container
 }
 
 func StartAgentlessContainer(

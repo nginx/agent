@@ -238,6 +238,28 @@ func TestReportCollector_DashboardResultsAndLogs(t *testing.T) {
 	assert.Equal(t, "command", logEntry["server"])
 }
 
+func TestReportCollector_InstalledVersions(t *testing.T) {
+	const pkgMP = "github.com/nginx/agent/v3/test/integration/managementplane"
+	versionLine := "    test_containers_utils.go:47: Installed versions: " +
+		"nginx/1.29.3 (nginx-plus-r37), nginx-agent v3.6.0-SNAPSHOT-abc123\n"
+
+	input := encodeEvents(t, []testEvent{
+		{Action: actionRun, Package: pkgMP, Test: "TestSuiteA"},
+		{Action: actionOutput, Package: pkgMP, Test: "TestSuiteA", Output: versionLine},
+		{Action: actionPass, Package: pkgMP, Test: "TestSuiteA", Elapsed: 1},
+		{Action: actionRun, Package: pkgMP, Test: "TestSuiteB"},
+		{Action: actionOutput, Package: pkgMP, Test: "TestSuiteB", Output: versionLine},
+		{Action: actionPass, Package: pkgMP, Test: "TestSuiteB", Elapsed: 1},
+	})
+
+	collector := newReportCollector(&bytes.Buffer{}, true, "")
+	require.NoError(t, collector.process(strings.NewReader(input)))
+
+	summary := collector.renderSummary("integration-tests")
+	expected := "**Installed:** `nginx/1.29.3 (nginx-plus-r37), nginx-agent v3.6.0-SNAPSHOT-abc123`"
+	assert.Equal(t, 1, strings.Count(summary, expected))
+}
+
 func TestTruncateTailAndCodeFence(t *testing.T) {
 	long := strings.Repeat("line\n", 100)
 	truncated := truncateTail(long, 30)

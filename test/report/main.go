@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,8 @@ var (
 	ansiPattern       = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 	slogLinePattern   = regexp.MustCompile(`time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s+level=`)
 	slogPairPattern   = regexp.MustCompile(`([a-zA-Z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)`)
+	// Matches the line logged by helpers.logInstalledVersions.
+	versionsPattern = regexp.MustCompile(`Installed versions: (.+)`)
 )
 
 type testEvent struct {
@@ -109,6 +112,7 @@ type reportCollector struct {
 	pkgFailOrder  []string
 	buildFailed   []string
 	nonJSONLines  []string
+	versions      []string
 	ghActions     bool
 }
 
@@ -175,6 +179,12 @@ func (c *reportCollector) handleRun(ev testEvent) {
 }
 
 func (c *reportCollector) handleOutput(ev testEvent) {
+	if m := versionsPattern.FindStringSubmatch(ev.Output); m != nil {
+		if v := strings.TrimSpace(m[1]); !slices.Contains(c.versions, v) {
+			c.versions = append(c.versions, v)
+		}
+	}
+
 	if ev.Test != "" {
 		rec := c.getOrCreateTest(ev.Package, ev.Test)
 		if !isGoTestBoilerplate(ev.Output) {
@@ -417,6 +427,9 @@ func (c *reportCollector) renderSummary(title string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "### %s %s — %d failed, %d passed, %d skipped\n\n",
 		icon, title, len(classified.failed), len(classified.passed), len(classified.skipped))
+	for _, v := range c.versions {
+		fmt.Fprintf(&sb, "**Installed:** `%s`\n\n", v)
+	}
 
 	c.writeBuildAndPkgFailures(&sb)
 	writeFailedSection(&sb, classified.failed, classified.parentLogs)
