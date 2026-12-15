@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -167,22 +168,25 @@ func StartContainer(
 			FileMode:          configFilePermissions,
 		})
 	}
+	buildArgs := map[string]*string{
+		packageNameKey:            ToPtr(packageName),
+		packagesRepoKey:           ToPtr(packageRepo),
+		baseImageKey:              ToPtr(baseImage),
+		osReleaseKey:              ToPtr(osRelease),
+		osVersionKey:              ToPtr(osVersion),
+		entryPointKey:             ToPtr("./test/docker/entrypoint.sh"),
+		containerNginxImageRegKey: ToPtr(containerRegistry),
+		imagePathKey:              ToPtr(imagePath),
+		tagKey:                    ToPtr(tag),
+	}
+	maps.Copy(buildArgs, f5BuildArgs())
+
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
 			Context:    dockerContextPath,
 			Dockerfile: dockerfilePath,
 			KeepImage:  false,
-			BuildArgs: map[string]*string{
-				packageNameKey:            ToPtr(packageName),
-				packagesRepoKey:           ToPtr(packageRepo),
-				baseImageKey:              ToPtr(baseImage),
-				osReleaseKey:              ToPtr(osRelease),
-				osVersionKey:              ToPtr(osVersion),
-				entryPointKey:             ToPtr("./test/docker/entrypoint.sh"),
-				containerNginxImageRegKey: ToPtr(containerRegistry),
-				imagePathKey:              ToPtr(imagePath),
-				tagKey:                    ToPtr(tag),
-			},
+			BuildArgs:  buildArgs,
 			BuildOptionsModifier: func(buildOptions *client.ImageBuildOptions) {
 				buildOptions.Target = buildTarget
 			},
@@ -221,22 +225,25 @@ func StartAgentlessContainer(
 	tag := Env(tb, tagKey)
 	imagePath := Env(tb, imagePathKey)
 
+	buildArgs := map[string]*string{
+		packageNameKey:            ToPtr(packageName),
+		packagesRepoKey:           ToPtr(packageRepo),
+		baseImageKey:              ToPtr(baseImage),
+		osReleaseKey:              ToPtr(osRelease),
+		osVersionKey:              ToPtr(osVersion),
+		entryPointKey:             ToPtr("./test/docker/agentless-entrypoint.sh"),
+		containerNginxImageRegKey: ToPtr(containerRegistry),
+		imagePathKey:              ToPtr(imagePath),
+		tagKey:                    ToPtr(tag),
+	}
+	maps.Copy(buildArgs, f5BuildArgs())
+
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
 			Context:    dockerContextPath,
 			Dockerfile: dockerfilePath,
 			KeepImage:  false,
-			BuildArgs: map[string]*string{
-				packageNameKey:            ToPtr(packageName),
-				packagesRepoKey:           ToPtr(packageRepo),
-				baseImageKey:              ToPtr(baseImage),
-				osReleaseKey:              ToPtr(osRelease),
-				osVersionKey:              ToPtr(osVersion),
-				entryPointKey:             ToPtr("./test/docker/agentless-entrypoint.sh"),
-				containerNginxImageRegKey: ToPtr(containerRegistry),
-				imagePathKey:              ToPtr(imagePath),
-				tagKey:                    ToPtr(tag),
-			},
+			BuildArgs:  buildArgs,
 			BuildOptionsModifier: func(buildOptions *client.ImageBuildOptions) {
 				buildOptions.Target = "install-nginx"
 			},
@@ -274,22 +281,25 @@ func StartNginxLessContainer(
 	imagePath := Env(tb, imagePathKey)
 	containerRegistry := Env(tb, containerNginxImageRegKey)
 
+	buildArgs := map[string]*string{
+		packageNameKey:            ToPtr(packageName),
+		packagesRepoKey:           ToPtr(packageRepo),
+		baseImageKey:              ToPtr(baseImage),
+		osReleaseKey:              ToPtr(osRelease),
+		osVersionKey:              ToPtr(osVersion),
+		entryPointKey:             ToPtr("./test/docker/nginxless-entrypoint.sh"),
+		containerNginxImageRegKey: ToPtr(containerRegistry),
+		imagePathKey:              ToPtr(imagePath),
+		tagKey:                    ToPtr(tag),
+	}
+	maps.Copy(buildArgs, f5BuildArgs())
+
 	req := testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
 			Context:    dockerContextPath,
 			Dockerfile: dockerfilePath,
 			KeepImage:  false,
-			BuildArgs: map[string]*string{
-				packageNameKey:            ToPtr(packageName),
-				packagesRepoKey:           ToPtr(packageRepo),
-				baseImageKey:              ToPtr(baseImage),
-				osReleaseKey:              ToPtr(osRelease),
-				osVersionKey:              ToPtr(osVersion),
-				entryPointKey:             ToPtr("./test/docker/nginxless-entrypoint.sh"),
-				containerNginxImageRegKey: ToPtr(containerRegistry),
-				imagePathKey:              ToPtr(imagePath),
-				tagKey:                    ToPtr(tag),
-			},
+			BuildArgs:  buildArgs,
 			BuildOptionsModifier: func(buildOptions *client.ImageBuildOptions) {
 				buildOptions.Target = buildTarget
 			},
@@ -328,6 +338,7 @@ func StartMockManagementPlaneGrpcContainer(
 			Context:    dockerContextPath,
 			Dockerfile: "./test/mock/grpc/Dockerfile",
 			KeepImage:  false,
+			BuildArgs:  f5BuildArgs(),
 		},
 		ExposedPorts: []string{"9092/tcp", "9093/tcp"},
 		Networks: []string{
@@ -356,6 +367,7 @@ func StartAuxiliaryMockManagementPlaneGrpcContainer(ctx context.Context, tb test
 			Context:    dockerContextPath,
 			Dockerfile: "./test/integration/auxiliarycommandserver/Dockerfile",
 			KeepImage:  false,
+			BuildArgs:  f5BuildArgs(),
 		},
 		ExposedPorts: []string{"9095/tcp", "9096/tcp"},
 		Networks: []string{
@@ -385,6 +397,7 @@ func StartMockCollectorStack(ctx context.Context, tb testing.TB,
 			Context:    dockerContextPath,
 			Dockerfile: "./test/mock/collector/mock-collector/Dockerfile",
 			KeepImage:  false,
+			BuildArgs:  f5BuildArgs(),
 		},
 		ExposedPorts: []string{"4317/tcp", "9090/tcp", "9775/tcp"},
 		Networks:     []string{containerNetwork.Name},
@@ -441,6 +454,51 @@ func StartMockCollectorStack(ctx context.Context, tb testing.TB,
 
 func ToPtr[T any](value T) *T {
 	return &value
+}
+
+// f5BuildArgs returns the DOCKER_REGISTRY and proxy build args used on GitHub Actions runners.
+func f5BuildArgs() map[string]*string {
+	args := make(map[string]*string)
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return args
+	}
+	if val := os.Getenv("DOCKER_REGISTRY"); val != "" {
+		args["DOCKER_REGISTRY"] = ToPtr(val)
+	}
+	for _, name := range []string{"http_proxy", "https_proxy", "no_proxy"} {
+		upper := strings.ToUpper(name)
+		val := os.Getenv(upper)
+		if val == "" {
+			val = os.Getenv(name)
+		}
+		if val != "" {
+			args[name] = ToPtr(val)
+			args[upper] = ToPtr(val)
+		}
+	}
+
+	return args
+}
+
+// ProxyExecEnv returns the runner's proxy settings for container Exec calls that need network access.
+// It is applied per Exec, not to container Env, so agent traffic between test containers isn't proxied.
+func ProxyExecEnv() []string {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return nil
+	}
+	var env []string
+	for _, name := range []string{"http_proxy", "https_proxy", "no_proxy"} {
+		upper := strings.ToUpper(name)
+		val := os.Getenv(upper)
+		if val == "" {
+			val = os.Getenv(name)
+		}
+		if val != "" {
+			env = append(env, name+"="+val, upper+"="+val)
+		}
+	}
+
+	return env
 }
 
 // LogAndTerminateContainers asserts agent log invariants and dumps container logs on failure.

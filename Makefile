@@ -31,13 +31,34 @@ GOBIN 	?= $$(go env GOPATH)/bin
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 OS_RELEASE  ?= ubuntu
 OS_VERSION  ?= 24.04
-BASE_IMAGE  = "docker.io/$(OS_RELEASE):$(OS_VERSION)"
+# CI points DOCKER_REGISTRY at the Artifactory Docker Hub remote, where official images live under library/.
+DOCKER_REGISTRY ?= docker.io
+OFFICIAL_OS_IMAGES := ubuntu debian alpine oraclelinux rockylinux almalinux amazonlinux
+BASE_IMAGE  = "$(DOCKER_REGISTRY)/$(if $(filter $(OS_RELEASE),$(OFFICIAL_OS_IMAGES)),library/$(OS_RELEASE),$(OS_RELEASE)):$(OS_VERSION)"
 IMAGE_TAG   = "agent_$(OS_RELEASE)_$(OS_VERSION)"
 DOCKERFILE_PATH = "./test/docker/nginx-oss/$(CONTAINER_OS_TYPE)/Dockerfile"
 OFFICIAL_IMAGE_DOCKERFILE_PATH = "./test/docker/nginx-official-image/$(CONTAINER_OS_TYPE)/Dockerfile"
 IMAGE_PATH ?= "/nginx/agent"
 TAG ?= ""
 NGINX_LICENSE_JWT ?= ""
+
+# Proxy build args, only set on GitHub Actions runners
+PROXY_HTTP  ?= $(or $(HTTP_PROXY),$(http_proxy))
+PROXY_HTTPS ?= $(or $(HTTPS_PROXY),$(https_proxy))
+PROXY_NO    ?= $(or $(NO_PROXY),$(no_proxy))
+PROXY_BUILD_ARGS :=
+ifeq ($(GITHUB_ACTIONS),true)
+ifneq ($(PROXY_HTTP),)
+PROXY_BUILD_ARGS += --build-arg HTTP_PROXY=$(PROXY_HTTP) --build-arg http_proxy=$(PROXY_HTTP)
+endif
+ifneq ($(PROXY_HTTPS),)
+PROXY_BUILD_ARGS += --build-arg HTTPS_PROXY=$(PROXY_HTTPS) --build-arg https_proxy=$(PROXY_HTTPS)
+endif
+ifneq ($(PROXY_NO),)
+PROXY_BUILD_ARGS += --build-arg NO_PROXY=$(PROXY_NO) --build-arg no_proxy=$(PROXY_NO)
+endif
+endif
+
 
 BUILD_DIR       := $(shell pwd)/build
 RUN_DIR	        := $(BUILD_DIR)/run
@@ -64,7 +85,8 @@ DATE    		= $(shell date +%F_%H-%M-%S)
 LDFLAGS 		= "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 DEBUG_LDFLAGS 	= "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 
-OSS_PACKAGES_REPO 	:= "packages.nginx.org"
+OSS_PACKAGES_REPO 	?= packages.nginx.org
+PLUS_PACKAGES_REPO 	?= pkgs.nginx.com
 PACKAGE_PREFIX 		:= nginx-agent
 PACKAGE_NAME 		:= $(PACKAGE_PREFIX)-$(shell echo $(VERSION) | tr -d 'v')-SNAPSHOT-$(COMMIT)
 
@@ -244,28 +266,33 @@ run-mock-management-grpc-server: ## Run mock management plane gRPC server
 .PHONY: build-test-nginx-plus-and-nap-image
 build-test-nginx-plus-and-nap-image:
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t nginx_plus_and_nap_$(IMAGE_TAG) . \
+		$(PROXY_BUILD_ARGS) \
 		--no-cache -f ./test/docker/nginx-plus-and-nap/deb/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
 .PHONY: build-test-plus-image
 build-test-plus-image:
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t nginx_plus_$(IMAGE_TAG) . \
+		$(PROXY_BUILD_ARGS) \
 		--no-cache -f ./test/docker/nginx-plus/$(CONTAINER_OS_TYPE)/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
 .PHONY: build-test-oss-image
 build-test-oss-image:
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t nginx_oss_$(IMAGE_TAG) . \
+		$(PROXY_BUILD_ARGS) \
 		--no-cache -f ./test/docker/nginx-oss/$(CONTAINER_OS_TYPE)/Dockerfile \
 		--target install-agent-local \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
@@ -276,6 +303,7 @@ build-test-oss-image:
 .PHONY: build-rootless-oss-image
 build-rootless-oss-image: local-deb-package
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t nginx_agent_rootless_oss_$(IMAGE_TAG) . \
+		$(PROXY_BUILD_ARGS) \
 		--no-cache -f ./test/docker/nginx-rootless-oss/deb/Dockerfile \
 		--target install-agent-local \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
@@ -286,17 +314,21 @@ build-rootless-oss-image: local-deb-package
 .PHONY: build-rootless-plus-image
 build-rootless-plus-image: local-deb-package
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t nginx_agent_rootless_plus_$(IMAGE_TAG) . \
+		$(PROXY_BUILD_ARGS) \
 		--no-cache -f ./test/docker/nginx-rootless-plus/deb/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/rootless-entrypoint.sh
 	
 .PHONY: build-mock-management-otel-collector-image
 build-mock-management-otel-collector-image: build-mock-management-otel-collector
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t mock-collector . \
+		$(PROXY_BUILD_ARGS) \
+		--build-arg DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
 		--no-cache -f ./test/mock/collector/mock-collector/Dockerfile
 
 .PHONY: run-mock-management-otel-collector
@@ -352,9 +384,12 @@ generate-pgo-profile: build-mock-management-plane-grpc
 load-test-image: ## Build performance load testing image
 	@echo "🚚 Running load tests"
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t $(IMAGE_TAG)_load_test . \
+		$(PROXY_BUILD_ARGS) \
+		--build-arg DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
 		--no-cache -f ./test/docker/load/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg OSARCH=$(OSARCH) \
 		--build-arg GO_VERSION=$(GO_VERSION)
 

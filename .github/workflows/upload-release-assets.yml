@@ -30,10 +30,10 @@ permissions:
 jobs:
   vars:
     name: Set workflow variables
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
     outputs:
-      github_release: ${{steps.vars.outputs.github_release }}
-      upload_azure: ${{steps.vars.outputs.upload_azure }}
+      github_release: ${{steps.vars.outputs.github_release}}
+      upload_azure: ${{steps.vars.outputs.upload_azure}}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +49,7 @@ jobs:
 
   upload-release-assets:
     name: Upload assets
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && vars.INTERNAL_RELEASE_RUNNER || 'ubuntu-26.04' }}
     needs: [vars]
     permissions:
       id-token: write # for OIDC authentication
@@ -60,6 +60,10 @@ jobs:
         with:
           ref: ${{ inputs.releaseBranch }}
 
+      - name: Configure Artifactory environment
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY }}
+        uses: ./.github/actions/configure-artifactory
+
       - name: Get Secrets from Azure Key Vault
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
         with:
@@ -68,26 +72,42 @@ jobs:
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
           secret-names: "nginx-pkg-certificate, nginx-pkg-key"
 
-      - name: Download Packages
-        run:
-          |
-          echo "Checking Packages in ${{inputs.pkgRepo}}/nginx-agent"
-          echo "$NGINX_PKG_CERTIFICATE" > pubtest.crt
-          echo "$NGINX_PKG_KEY" > pubtest.key
+      - name: Get public repo bot token from Azure Key Vault
+        if: ${{ github.repository == vars.INTERNAL_REPOSITORY && needs.vars.outputs.github_release == 'true' }}
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+        with:
+          client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
+          vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
+          secret-names: "nginx-bot-pat"
+          env-names: "PUBLIC_REPO_TOKEN"
 
-          DL=1 PKG_REPO=${{inputs.pkgRepo}} \
+      - name: Download Packages
+        env:
+          PKG_REPO: ${{ inputs.pkgRepo }}
+          PKG_VERSION: ${{ inputs.pkgVersion }}
+        run: |
+          echo "Checking Packages in ${PKG_REPO}/nginx-agent"
+          umask 077
+          printf '%s\n' "$NGINX_PKG_CERTIFICATE" > pubtest.crt
+          printf '%s\n' "$NGINX_PKG_KEY" > pubtest.key
+
+          DL=1 PKG_REPO="${PKG_REPO}" \
           CERT=pubtest.crt KEY=pubtest.key \
-            scripts/packages/package-check.sh ${{inputs.pkgVersion}}
+            scripts/packages/package-check.sh "${PKG_VERSION}"
 
       - name: GitHub Upload
         if: ${{ needs.vars.outputs.github_release == 'true' }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.PUBLIC_REPO_TOKEN || github.token }}
+          GH_REPO: nginx/agent
+          PKG_REPO: ${{ inputs.pkgRepo }}
+          PKG_VERSION: ${{ inputs.pkgVersion }}
         # clobber overwrites existing assets of the same name
         run: |
           gh release list
-          gh release upload --clobber v${{ inputs.pkgVersion }} \
-            $(find ${{inputs.pkgRepo}}/nginx-agent | grep -e "nginx-agent[_-]${{inputs.pkgVersion}}" | grep -v "azure")
+          mapfile -t assets < <(find "${PKG_REPO}/nginx-agent" -type f | grep -e "nginx-agent[_-]${PKG_VERSION}" | grep -v "azure")
+          gh release upload --clobber "v${PKG_VERSION}" "${assets[@]}"
 
       - name: Azure Login
         if: ${{ inputs.uploadAzure == true }}
@@ -98,22 +118,27 @@ jobs:
       - name: Azure Upload
         if: ${{ inputs.uploadAzure == true }}
         uses: azure/CLI@9eb25b8360668fb0ecbafa808d40e2197b2f5f52 # v3.0.0
+        env:
+          PKG_REPO: ${{ inputs.pkgRepo }}
+          PKG_VERSION: ${{ inputs.pkgVersion }}
+          AZURE_CONTAINER_NAME: ${{ secrets.AZURE_CONTAINER_NAME }}
+          AZURE_ACCOUNT_NAME: ${{ secrets.AZURE_ACCOUNT_NAME }}
         with:
           inlineScript: |
-            echo "Uploading tarball... nginx-agent/release-${{ inputs.pkgVersion }}/nginx-agent.tar.gz"
+            echo "Uploading tarball... nginx-agent/release-${PKG_VERSION}/nginx-agent.tar.gz"
             az storage blob upload --auth-mode=login \
-              -f "${{ inputs.pkgRepo }}/nginx-agent/nginx-agent.tar.gz" \
-              -c ${{ secrets.AZURE_CONTAINER_NAME }} \
-              --account-name ${{ secrets.AZURE_ACCOUNT_NAME }} \
-              --overwrite -n nginx-agent/release-${{ inputs.pkgVersion }}/nginx-agent.tar.gz
+              -f "${PKG_REPO}/nginx-agent/nginx-agent.tar.gz" \
+              -c "${AZURE_CONTAINER_NAME}" \
+              --account-name "${AZURE_ACCOUNT_NAME}" \
+              --overwrite -n "nginx-agent/release-${PKG_VERSION}/nginx-agent.tar.gz"
 
             echo "Uploading packages..."
-            for i in $(find ${{ inputs.pkgRepo }}/nginx-agent | grep -e "nginx-agent[_-]${{ inputs.pkgVersion }}"); do
-              dest="nginx-agent/release-${{ inputs.pkgVersion }}/${i##*/}"
+            while IFS= read -r i; do
+              dest="nginx-agent/release-${PKG_VERSION}/${i##*/}"
               echo "Uploading ${i} to ${dest}"
-              az storage blob upload --auth-mode=login -f "$i" -c ${{ secrets.AZURE_CONTAINER_NAME }} \
-                --account-name ${{ secrets.AZURE_ACCOUNT_NAME }} --overwrite -n ${dest}
-            done
+              az storage blob upload --auth-mode=login -f "$i" -c "${AZURE_CONTAINER_NAME}" \
+                --account-name "${AZURE_ACCOUNT_NAME}" --overwrite -n "${dest}"
+            done < <(find "${PKG_REPO}/nginx-agent" -type f | grep -e "nginx-agent[_-]${PKG_VERSION}")
 
       - name: Azure Logout
         if: ${{ inputs.uploadAzure == true }}

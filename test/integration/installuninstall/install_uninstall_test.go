@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const (
@@ -181,7 +182,7 @@ func installAgent(ctx context.Context, tb testing.TB, container testcontainers.C
 
 	start := time.Now()
 
-	exitCode, cmdOut, err := container.Exec(ctx, installCmd)
+	exitCode, cmdOut, err := container.Exec(ctx, installCmd, tcexec.WithEnv(helpers.ProxyExecEnv()))
 	require.NoError(tb, err)
 
 	stdoutStderr, err := io.ReadAll(cmdOut)
@@ -199,7 +200,7 @@ func uninstallAgent(ctx context.Context, tb testing.TB, container testcontainers
 	tb.Helper()
 	uninstallCmd := createUninstallCommand(osReleaseContent)
 
-	exitCode, cmdOut, err := container.Exec(ctx, uninstallCmd)
+	exitCode, cmdOut, err := container.Exec(ctx, uninstallCmd, tcexec.WithEnv(helpers.ProxyExecEnv()))
 	require.NoError(tb, err)
 
 	msg := fmt.Sprintf("expected error code of 0 from cmd %q. Got: %v", uninstallCmd, exitCode)
@@ -215,7 +216,7 @@ func updateDebRepo(tb testing.TB, testContainer testcontainers.Container) {
 	tb.Helper()
 	updateCmd := []string{"apt-get", "update"}
 
-	exitCode, _, err := testContainer.Exec(context.Background(), updateCmd)
+	exitCode, _, err := testContainer.Exec(context.Background(), updateCmd, tcexec.WithEnv(helpers.ProxyExecEnv()))
 	require.NoError(tb, err)
 
 	msg := fmt.Sprintf("expected error code of 0 from cmd %d", exitCode)
