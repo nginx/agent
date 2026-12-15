@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -117,9 +118,10 @@ func TestCommandService_receiveCallback_configApplyRequest(t *testing.T) {
 
 	wg.Wait()
 
-	commandService.configApplyRequestQueueMutex.Lock()
-	defer commandService.configApplyRequestQueueMutex.Unlock()
-	assert.Len(t, commandService.configApplyRequestQueue, 1)
+	commandService.subscribeClientMutex.Lock()
+	defer commandService.subscribeClientMutex.Unlock()
+	require.NotNil(t, commandService.subscription)
+	assert.Len(t, commandService.subscription.configApplyQueue, 1)
 }
 
 func TestCommandService_UpdateDataPlaneStatus(t *testing.T) {
@@ -212,6 +214,140 @@ func TestCommandService_UpdateClient(t *testing.T) {
 	assert.NotNil(t, commandService.commandServiceClient)
 }
 
+type configApplyStream struct {
+	grpc.ClientStream
+	requests  []*mpi.ManagementPlaneRequest
+	responses []*mpi.DataPlaneResponse
+}
+
+func (s *configApplyStream) Recv() (*mpi.ManagementPlaneRequest, error) {
+	if len(s.requests) == 0 {
+		return nil, io.EOF
+	}
+
+	request := s.requests[0]
+	s.requests = s.requests[1:]
+
+	return request, nil
+}
+
+func (s *configApplyStream) Send(response *mpi.DataPlaneResponse) error {
+	s.responses = append(s.responses, response)
+
+	return nil
+}
+
+func TestCommandService_ConfigApplyAfterReconnect(t *testing.T) {
+	testCases := []struct {
+		name          string
+		replaceClient bool
+	}{
+		{name: "Test 1: stream closed"},
+		{name: "Test 2: client replaced", replaceClient: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := t.Context()
+			instance := protos.NginxOssInstance(nil)
+			instanceID := instance.GetInstanceMeta().GetInstanceId()
+			newRequest := func(correlationID string) *mpi.ManagementPlaneRequest {
+				return &mpi.ManagementPlaneRequest{
+					MessageMeta: &mpi.MessageMeta{CorrelationId: correlationID},
+					Request: &mpi.ManagementPlaneRequest_ConfigApplyRequest{
+						ConfigApplyRequest: protos.CreateConfigApplyRequest(&mpi.FileOverview{
+							ConfigVersion: &mpi.ConfigVersion{InstanceId: instanceID},
+						}),
+					},
+				}
+			}
+
+			oldRequest := newRequest("old in flight")
+			oldPending := newRequest("old pending")
+			initialSync := newRequest("initial sync")
+			nextRequest := newRequest("next config")
+			oldStream := &configApplyStream{requests: []*mpi.ManagementPlaneRequest{oldRequest, oldPending}}
+			newStream := &configApplyStream{requests: []*mpi.ManagementPlaneRequest{initialSync, nextRequest}}
+			client := &v1fakes.FakeCommandServiceClient{}
+			client.SubscribeReturns(oldStream, nil)
+			dispatches := make(chan *mpi.ManagementPlaneRequest, 4)
+			service := NewCommandService(client, types.AgentConfig(), dispatches)
+			_, err := service.CreateConnection(ctx, &mpi.Resource{Instances: []*mpi.Instance{instance}})
+			require.NoError(t, err)
+
+			receive := service.receiveCallback(ctx)
+			require.NoError(t, receive())
+			require.NoError(t, receive())
+			require.Len(t, dispatches, 1)
+			require.Same(t, oldRequest, <-dispatches)
+
+			if testCase.replaceClient {
+				newClient := &v1fakes.FakeCommandServiceClient{}
+				newClient.SubscribeReturns(newStream, nil)
+				require.NoError(t, service.UpdateClient(ctx, newClient))
+			} else {
+				require.ErrorIs(t, receive(), io.EOF)
+				client.SubscribeReturns(newStream, nil)
+			}
+
+			require.NoError(t, receive())
+			require.NoError(t, receive())
+			require.Len(t, dispatches, 1, "the new stream must dispatch its initial config immediately")
+			require.Same(t, initialSync, <-dispatches)
+
+			responseFor := func(request *mpi.ManagementPlaneRequest) *mpi.DataPlaneResponse {
+				return &mpi.DataPlaneResponse{
+					MessageMeta: request.GetMessageMeta(),
+					InstanceId:  instanceID,
+					RequestType: mpi.DataPlaneResponse_CONFIG_APPLY_REQUEST,
+				}
+			}
+			require.NoError(t, service.SendDataPlaneResponse(ctx, responseFor(oldRequest)))
+			require.Empty(t, dispatches, "a late response must not advance the new stream's queue")
+			require.NoError(t, service.SendDataPlaneResponse(ctx, responseFor(initialSync)))
+			require.Len(t, dispatches, 1)
+			require.Same(t, nextRequest, <-dispatches)
+
+			response := responseFor(nextRequest)
+			require.NoError(t, service.SendDataPlaneResponse(ctx, response))
+			require.NotEmpty(t, newStream.responses)
+			assert.Same(t, response, newStream.responses[len(newStream.responses)-1])
+		})
+	}
+}
+
+func TestCommandService_ConfigApplyDispatchCanceledOnReset(t *testing.T) {
+	ctx := t.Context()
+	stream := &FakeConfigApplySubscribeClient{}
+	client := &v1fakes.FakeCommandServiceClient{}
+	client.SubscribeReturns(stream, nil)
+	service := NewCommandService(client, types.AgentConfig(), make(chan *mpi.ManagementPlaneRequest))
+	instance := protos.NginxOssInstance(nil)
+	_, err := service.CreateConnection(ctx, &mpi.Resource{Instances: []*mpi.Instance{instance}})
+	require.NoError(t, err)
+
+	received := make(chan error, 1)
+	go func() {
+		received <- service.receiveCallback(ctx)()
+	}()
+
+	instanceID := instance.GetInstanceMeta().GetInstanceId()
+	require.Eventually(t, func() bool {
+		service.subscribeClientMutex.Lock()
+		defer service.subscribeClientMutex.Unlock()
+
+		return service.subscription != nil && len(service.subscription.configApplyQueue[instanceID]) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, service.UpdateClient(ctx, &v1fakes.FakeCommandServiceClient{}))
+	select {
+	case err = <-received:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("old subscription is still waiting to dispatch its config apply")
+	}
+}
+
 func TestCommandService_UpdateDataPlaneHealth(t *testing.T) {
 	ctx := context.Background()
 	commandServiceClient := &v1fakes.FakeCommandServiceClient{}
@@ -253,7 +389,7 @@ func TestCommandService_SendDataPlaneResponse(t *testing.T) {
 	)
 
 	commandService.subscribeClientMutex.Lock()
-	commandService.subscribeClient = subscribeClient
+	commandService.subscription = &commandSubscription{client: subscribeClient}
 	commandService.subscribeClientMutex.Unlock()
 
 	err := commandService.SendDataPlaneResponse(ctx, protos.OKDataPlaneResponse())
@@ -349,19 +485,13 @@ func TestCommandService_SendDataPlaneResponse_configApplyRequest(t *testing.T) {
 		},
 	}
 
-	commandService.configApplyRequestQueueMutex.Lock()
-	commandService.configApplyRequestQueue = map[string][]*mpi.ManagementPlaneRequest{
-		"12314": {
-			request1,
-			request2,
-			request3,
-			request4,
+	commandService.subscribeClientMutex.Lock()
+	commandService.subscription = &commandSubscription{
+		client: subscribeClient,
+		configApplyQueue: map[string][]*mpi.ManagementPlaneRequest{
+			"12314": {request1, request2, request3, request4},
 		},
 	}
-	commandService.configApplyRequestQueueMutex.Unlock()
-
-	commandService.subscribeClientMutex.Lock()
-	commandService.subscribeClient = subscribeClient
 	commandService.subscribeClientMutex.Unlock()
 
 	var wg sync.WaitGroup
@@ -391,10 +521,10 @@ func TestCommandService_SendDataPlaneResponse_configApplyRequest(t *testing.T) {
 
 	require.NoError(t, err)
 
-	commandService.configApplyRequestQueueMutex.Lock()
-	defer commandService.configApplyRequestQueueMutex.Unlock()
-	assert.Len(t, commandService.configApplyRequestQueue["12314"], 2)
-	assert.Equal(t, request3, commandService.configApplyRequestQueue["12314"][0])
+	commandService.subscribeClientMutex.Lock()
+	defer commandService.subscribeClientMutex.Unlock()
+	assert.Len(t, commandService.subscription.configApplyQueue["12314"], 2)
+	assert.Equal(t, request3, commandService.subscription.configApplyQueue["12314"][0])
 	wg.Wait()
 }
 
@@ -410,7 +540,7 @@ func TestCommandService_isValidRequest(t *testing.T) {
 	)
 
 	commandService.subscribeClientMutex.Lock()
-	commandService.subscribeClient = subscribeClient
+	commandService.subscription = &commandSubscription{client: subscribeClient}
 	commandService.subscribeClientMutex.Unlock()
 
 	nginxInstance := protos.NginxOssInstance([]string{})
