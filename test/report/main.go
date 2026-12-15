@@ -704,7 +704,11 @@ func (c *reportCollector) writeDashboardTestLogs(rec *testRecord) {
 
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			fmt.Fprintf(os.Stderr, "failed to close %s: %v\n", logPath, closeErr)
+		}
+	}()
 
 	if _, writeErr := file.WriteString(strings.Join(lines, "\n") + "\n"); writeErr != nil {
 		fmt.Fprintf(os.Stderr, "failed to write %s: %v\n", logPath, writeErr)
