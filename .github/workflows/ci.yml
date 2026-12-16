@@ -620,10 +620,9 @@ jobs:
   performance-tests:
     name: Performance Tests
     runs-on: ${{ github.repository == vars.INTERNAL_REPOSITORY && github.event_name != 'pull_request' && vars.INTERNAL_RUNNER || 'ubuntu-26.04' }}
-    needs: build-unsigned-snapshot
     permissions:
+      contents: read # job-level permissions replace the workflow-level block
       id-token: write # for OIDC authentication
-      contents: write # Needed for pushing benchmark results to github branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -634,30 +633,46 @@ jobs:
           client-id: ${{ secrets.AZ_KEYVAULT_CLIENT_ID }}
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
-          docker-repo: ${{ vars.ARTIFACTORY_DOCKER_REPO }}
-          ubi-repo: ${{ vars.ARTIFACTORY_UBI_REPO }}
-          require-docker: 'true'
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache: true
       - name: Run Performance Tests
+        run: make performance-test BENCH_COUNT=6
+      - name: Compare against PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          make performance-test
-      - name: Store benchmark result
-        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
-        with:
-          name: Compare Benchmark Results
-          tool: 'go'
-          output-file-path: ./build/test/benchmark.txt
-          benchmark-data-dir-path: ""
-          # Token is needed to fetch gh-pages-branch from a private repo; pushing is done in the next step
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: false
-          alert-threshold: '220%'
-          gh-pages-branch: "benchmark-results"
-          fail-on-alert: true
-      - name: Push benchmark result
-        if:  ${{ success() && github.ref_name == 'main'}}
-        run: git push 'https://github-actions:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git' benchmark-results:benchmark-results
+          echo "::group::Run base benchmarks (${BASE_SHA:0:8})"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach ../base "$BASE_SHA"
+          trap 'git worktree remove --force ../base' EXIT
+          make -C ../base performance-test BENCH_COUNT=6
+          echo "::endgroup::"
+          make compare-performance-benchmark-results OLD_BENCHMARK_RESULTS_FILE=../base/build/test/benchmark.txt \
+            | sed 's|pkg: github.com/nginx/agent/v3/|pkg: |' \
+            | tee ./build/test/benchstat.txt
+          {
+            echo "## Benchmark Comparison (\`${BASE_SHA:0:8}\` vs PR)"
+            echo ""
+            echo "_Lower is better for \`sec/op\`, \`B/op\`, and \`allocs/op\`. \`~\` means no statistically significant difference (\`p >= 0.05\`)._"
+            echo ""
+            echo '```text'
+            cat ./build/test/benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize Performance Tests
+        if: github.event_name != 'pull_request'
+        run: |
+          make compare-performance-benchmark-results \
+            | sed 's|pkg: github.com/nginx/agent/v3/|pkg: |' \
+            | tee ./build/test/benchstat.txt
+          {
+            echo "## Benchmark Summary (\`${GITHUB_SHA:0:8}\`)"
+            echo ""
+            echo '```text'
+            cat ./build/test/benchstat.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
