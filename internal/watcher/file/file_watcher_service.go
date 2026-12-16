@@ -93,15 +93,10 @@ func (fws *FileWatcherService) Watch(ctx context.Context, ch chan<- FileUpdateMe
 			} else {
 				slog.DebugContext(ctx, "Skipping check for file updates, file watcher is disabled")
 			}
-		}
-
-		if fws.watcher != nil {
-			select {
-			case event := <-fws.watcher.Events:
-				fws.handleEvent(ctx, event)
-			case watcherError := <-fws.watcher.Errors:
-				slog.ErrorContext(ctx, "Unexpected error in file watcher", "error", watcherError)
-			}
+		case event := <-fws.watcher.Events:
+			fws.handleEvent(ctx, event)
+		case watcherError := <-fws.watcher.Errors:
+			slog.ErrorContext(ctx, "Unexpected error in file watcher", "error", watcherError)
 		}
 	}
 }

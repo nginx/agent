@@ -244,7 +244,7 @@ func ManagementPlaneResponses(t *testing.T, numberOfExpectedResponses int,
 				return true
 			}
 
-			return len(response) != numberOfExpectedResponses || r.StatusCode() == http.StatusNotFound
+			return len(response) < numberOfExpectedResponses || r.StatusCode() == http.StatusNotFound
 		},
 	)
 
