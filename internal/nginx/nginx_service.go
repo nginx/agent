@@ -27,6 +27,7 @@ import (
 
 	parser "github.com/nginx/agent/v3/internal/datasource/config"
 	datasource "github.com/nginx/agent/v3/internal/datasource/proto"
+	"github.com/nginx/agent/v3/internal/file"
 	"github.com/nginx/agent/v3/internal/model"
 
 	"google.golang.org/protobuf/proto"
@@ -319,8 +320,8 @@ func (n *NginxService) updateInstances(ctx context.Context, instanceList []*mpi.
 func (n *NginxService) updateConfigContextFiles(ctx context.Context,
 	nginxConfigContext *model.NginxConfigContext,
 ) *model.NginxConfigContext {
-	manifestFiles, manifestErr := n.manifestFile()
-	if manifestErr != nil {
+	manifestFiles, manifestErr := file.ReadManifestFile(ctx, n.manifestFilePath)
+	if manifestErr != nil && !errors.Is(manifestErr, os.ErrNotExist) {
 		slog.ErrorContext(ctx, "Error getting manifest files", "error", manifestErr)
 	}
 
@@ -335,30 +336,6 @@ func (n *NginxService) updateConfigContextFiles(ctx context.Context,
 	}
 
 	return nginxConfigContext
-}
-
-func (n *NginxService) manifestFile() (map[string]*model.ManifestFile, error) {
-	if _, err := os.Stat(n.manifestFilePath); err != nil {
-		return nil, err
-	}
-
-	file, err := os.ReadFile(n.manifestFilePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read manifest file: %w", err)
-	}
-
-	var manifestFiles map[string]*model.ManifestFile
-
-	err = json.Unmarshal(file, &manifestFiles)
-	if err != nil {
-		if len(file) == 0 {
-			return nil, fmt.Errorf("manifest file is empty: %w", err)
-		}
-
-		return nil, fmt.Errorf("failed to parse manifest file: %w", err)
-	}
-
-	return manifestFiles, nil
 }
 
 func convertToUpstreamServer(upstreams []*structpb.Struct) []client.UpstreamServer {

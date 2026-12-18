@@ -315,8 +315,6 @@ func (fms *FileManagerService) ConfigUpload(ctx context.Context, configUploadReq
 
 // DetermineFileActions compares two sets of files to determine the file action for each file. Returns a map of files
 // that have changed and a map of the contents for each updated and deleted file. Key to both maps is file path
-//
-//nolint:gocognit,revive,cyclop // cognitive complexity is 23
 func (fms *FileManagerService) DetermineFileActions(
 	ctx context.Context,
 	currentFiles map[string]*mpi.File,
@@ -325,18 +323,95 @@ func (fms *FileManagerService) DetermineFileActions(
 	map[string]*model.FileCache,
 	error,
 ) {
+	fileDiff, _, err := fms.determineFileActions(ctx, currentFiles, modifiedFiles)
+	return fileDiff, err
+}
+
+// UpdateCurrentFilesOnDisk updates the FileManagerService currentFilesOnDisk slice which contains the files
+// currently on disk
+func (fms *FileManagerService) UpdateCurrentFilesOnDisk(
+	ctx context.Context,
+	currentFiles map[string]*mpi.File,
+	referenced bool,
+) error {
+	fms.filesMutex.Lock()
+	defer fms.filesMutex.Unlock()
+
+	clear(fms.currentFilesOnDisk)
+
+	for _, currentFile := range currentFiles {
+		fms.currentFilesOnDisk[currentFile.GetFileMeta().GetName()] = currentFile
+	}
+
+	err := fms.UpdateManifestFile(ctx, currentFiles, referenced)
+	if err != nil {
+		return fmt.Errorf("failed to update manifest file: %w", err)
+	}
+
+	return nil
+}
+
+// seems to be a control flag, avoid control coupling
+//
+//nolint:revive // referenced is a required flag
+func (fms *FileManagerService) UpdateManifestFile(ctx context.Context,
+	currentFiles map[string]*mpi.File, referenced bool,
+) (err error) {
+	slog.DebugContext(ctx, "Updating manifest file", "current_files", currentFiles, "referenced", referenced)
+	currentManifestFiles, readError := fms.manifestFile(ctx)
+	if readError != nil && !errors.Is(readError, os.ErrNotExist) {
+		return fmt.Errorf("unable to read manifest file: %w", readError)
+	}
+
+	// When agent is first started the manifest is updated when an NGINX instance is found, but the manifest file
+	// will be empty leading to previousManifestFiles being empty. This was causing issues if the first config
+	// apply failed leading to the manifest file being rolled back to an empty file.
+	// If the currentManifestFiles is empty then we can assume the Agent has just started and this is the first
+	// write of the Manifest file, so set previousManifestFiles to be the currentFiles.
+	updatedFiles := fms.convertToManifestFileMap(currentFiles, referenced)
+	if len(currentManifestFiles) == 0 {
+		currentManifestFiles = updatedFiles
+	}
+
+	fms.previousManifestFiles = currentManifestFiles
+
+	// During a config apply every file is set to unreferenced
+	// When a new NGINX config context is detected
+	// we update the files in the manifest by setting the referenced bool to true
+	if referenced {
+		for _, currentManifestFile := range currentManifestFiles {
+			// if file from manifest file is unreferenced add it to updatedFiles map
+			name := currentManifestFile.ManifestFileMeta.Name
+			if _, exists := updatedFiles[name]; !exists && !currentManifestFile.ManifestFileMeta.Referenced {
+				updatedFiles[name] = currentManifestFile
+			}
+		}
+	}
+
+	return fms.fileOperator.WriteManifestFile(ctx, updatedFiles, fms.agentConfig.LibDir, fms.manifestFilePath)
+}
+
+// determineFileActions also reports whether the manifest needs to be rebuilt.
+//
+//nolint:gocognit,revive,cyclop // cognitive complexity is 23
+func (fms *FileManagerService) determineFileActions(
+	ctx context.Context,
+	currentFiles map[string]*mpi.File,
+	modifiedFiles map[string]*model.FileCache,
+) (map[string]*model.FileCache, bool, error) {
 	fms.filesMutex.Lock()
 	defer fms.filesMutex.Unlock()
 
 	fileDiff := make(map[string]*model.FileCache) // Files that have changed, key is file name
 
-	_, filesMap, manifestFileErr := fms.manifestFile()
+	manifestFiles, manifestFileErr := fms.manifestFile(ctx)
+	manifestMissing := errors.Is(manifestFileErr, os.ErrNotExist)
 
-	if manifestFileErr != nil {
-		if !errors.Is(manifestFileErr, os.ErrNotExist) {
-			return nil, manifestFileErr
-		}
-		filesMap = currentFiles
+	filesMap := currentFiles
+	if manifestFileErr == nil {
+		filesMap = fms.convertToFileMap(manifestFiles)
+	} else if !manifestMissing {
+		return nil, false, manifestFileErr
 	}
 
 	// if file is in manifestFiles but not in modified files, file has been deleted
@@ -347,7 +422,7 @@ func (fms *FileManagerService) DetermineFileActions(
 		// allowed directories may have been updated since manifest file was written
 		// if file is outside allowed directories skip deletion and return error
 		if !fms.agentConfig.IsDirectoryAllowed(fileName) {
-			return nil, fmt.Errorf("error deleting file %s: file not in allowed directories", fileName)
+			return nil, false, fmt.Errorf("error deleting file %s: file not in allowed directories", fileName)
 		}
 
 		// if file is unmanaged skip deletion
@@ -416,12 +491,12 @@ func (fms *FileManagerService) DetermineFileActions(
 
 		// If there is an error other than not existing, return that error.
 		if statErr != nil {
-			return nil, fmt.Errorf("unable to stat file %s: %w", fileName, statErr)
+			return nil, false, fmt.Errorf("unable to stat file %s: %w", fileName, statErr)
 		}
 
 		// If there is a directory with the same name, return an error.
 		if fileStats.IsDir() {
-			return nil, fmt.Errorf(
+			return nil, false, fmt.Errorf(
 				"unable to create file %s since a directory with the same name already exists",
 				fileName,
 			)
@@ -431,7 +506,7 @@ func (fms *FileManagerService) DetermineFileActions(
 		// Treat it as a file update.
 		metadataOfFileOnDisk, err := files.FileMeta(fileName)
 		if err != nil {
-			return nil, fmt.Errorf("unable to get file metadata for %s: %w", fileName, err)
+			return nil, false, fmt.Errorf("unable to get file metadata for %s: %w", fileName, err)
 		}
 
 		if metadataOfFileOnDisk.GetHash() != modifiedFile.File.GetFileMeta().GetHash() {
@@ -441,80 +516,7 @@ func (fms *FileManagerService) DetermineFileActions(
 		}
 	}
 
-	return fileDiff, nil
-}
-
-// UpdateCurrentFilesOnDisk updates the FileManagerService currentFilesOnDisk slice which contains the files
-// currently on disk
-func (fms *FileManagerService) UpdateCurrentFilesOnDisk(
-	ctx context.Context,
-	currentFiles map[string]*mpi.File,
-	referenced bool,
-) error {
-	fms.filesMutex.Lock()
-	defer fms.filesMutex.Unlock()
-
-	clear(fms.currentFilesOnDisk)
-
-	for _, currentFile := range currentFiles {
-		fms.currentFilesOnDisk[currentFile.GetFileMeta().GetName()] = currentFile
-	}
-
-	err := fms.UpdateManifestFile(ctx, currentFiles, referenced)
-	if err != nil {
-		return fmt.Errorf("failed to update manifest file: %w", err)
-	}
-
-	return nil
-}
-
-// seems to be a control flag, avoid control coupling
-//
-//nolint:revive // referenced is a required flag
-func (fms *FileManagerService) UpdateManifestFile(ctx context.Context,
-	currentFiles map[string]*mpi.File, referenced bool,
-) (err error) {
-	slog.DebugContext(ctx, "Updating manifest file", "current_files", currentFiles, "referenced", referenced)
-	currentManifestFiles, _, readError := fms.manifestFile()
-
-	// When agent is first started the manifest is updated when an NGINX instance is found, but the manifest file
-	// will be empty leading to previousManifestFiles being empty. This was causing issues if the first config
-	// apply failed leading to the manifest file being rolled back to an empty file.
-	// If the currentManifestFiles is empty then we can assume the Agent has just started and this is the first
-	// write of the Manifest file, so set previousManifestFiles to be the currentFiles.
-	if len(currentManifestFiles) == 0 {
-		currentManifestFiles = fms.convertToManifestFileMap(currentFiles, referenced)
-	}
-
-	fms.previousManifestFiles = currentManifestFiles
-	if readError != nil && !errors.Is(readError, os.ErrNotExist) {
-		slog.DebugContext(ctx, "Error reading manifest file", "current_manifest_files",
-			currentManifestFiles, "updated_files", currentFiles, "referenced", referenced)
-
-		return fmt.Errorf("unable to read manifest file: %w", readError)
-	}
-
-	updatedFiles := make(map[string]*model.ManifestFile)
-
-	manifestFiles := fms.convertToManifestFileMap(currentFiles, referenced)
-	// During a config apply every file is set to unreferenced
-	// When a new NGINX config context is detected
-	// we update the files in the manifest by setting the referenced bool to true
-	if currentManifestFiles != nil && referenced {
-		for _, currentManifestFile := range currentManifestFiles {
-			// if file from manifest file is unreferenced add it to updatedFiles map
-			if !currentManifestFile.ManifestFileMeta.Referenced {
-				updatedFiles[currentManifestFile.ManifestFileMeta.Name] = currentManifestFile
-			}
-		}
-		for manifestFileName, manifestFile := range manifestFiles {
-			updatedFiles[manifestFileName] = manifestFile
-		}
-	} else {
-		updatedFiles = manifestFiles
-	}
-
-	return fms.fileOperator.WriteManifestFile(ctx, updatedFiles, fms.agentConfig.LibDir, fms.manifestFilePath)
+	return fileDiff, manifestMissing, nil
 }
 
 // processFileOverview handles the common file processing logic.
@@ -540,7 +542,7 @@ func (fms *FileManagerService) processFileOverview(ctx context.Context,
 		return model.RollbackRequired, permissionErr
 	}
 
-	diffFiles, compareErr := fms.DetermineFileActions(
+	diffFiles, manifestMissing, compareErr := fms.determineFileActions(
 		ctx,
 		fms.currentFilesOnDisk,
 		ConvertToMapOfFileCache(fileOverview.GetFiles()),
@@ -548,6 +550,14 @@ func (fms *FileManagerService) processFileOverview(ctx context.Context,
 
 	if compareErr != nil {
 		return model.Error, compareErr
+	}
+
+	if manifestMissing {
+		// Rebuild the manifest before modifying files so rollback has a valid baseline.
+		manifestErr := fms.rebuildManifest(ctx, fileOverview, diffFiles)
+		if manifestErr != nil {
+			return model.Error, manifestErr
+		}
 	}
 
 	if len(diffFiles) == 0 {
@@ -633,32 +643,55 @@ func (fms *FileManagerService) restoreFiles(ctx context.Context, fileAction *mod
 	return content, nil
 }
 
-func (fms *FileManagerService) manifestFile() (map[string]*model.ManifestFile, map[string]*mpi.File, error) {
-	if _, err := os.Stat(fms.manifestFilePath); err != nil {
-		return nil, nil, err
+func (fms *FileManagerService) rebuildManifest(ctx context.Context,
+	fileOverview *mpi.FileOverview, diffFiles map[string]*model.FileCache,
+) error {
+	fms.filesMutex.RLock()
+	defer fms.filesMutex.RUnlock()
+
+	manifestFiles := fms.convertToManifestFileMap(fms.currentFilesOnDisk, true)
+	// Unchanged files in the request may already exist on disk without being referenced by NGINX.
+	for _, file := range fileOverview.GetFiles() {
+		name := file.GetFileMeta().GetName()
+		_, tracked := manifestFiles[name]
+		_, changed := diffFiles[name]
+		if !tracked && !changed {
+			manifestFiles[name] = fms.convertToManifestFile(file, false)
+		}
 	}
 
-	fms.manifestLock.Lock()
-	defer fms.manifestLock.Unlock()
-	file, err := os.ReadFile(fms.manifestFilePath)
+	return fms.fileOperator.WriteManifestFile(ctx, manifestFiles, fms.agentConfig.LibDir, fms.manifestFilePath)
+}
+
+func (fms *FileManagerService) manifestFile(ctx context.Context) (map[string]*model.ManifestFile, error) {
+	fms.manifestLock.RLock()
+	defer fms.manifestLock.RUnlock()
+
+	return ReadManifestFile(ctx, fms.manifestFilePath)
+}
+
+// ReadManifestFile reads the manifest, treating invalid contents as a missing file.
+func ReadManifestFile(ctx context.Context, manifestPath string) (map[string]*model.ManifestFile, error) {
+	file, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read manifest file: %w", err)
+		return nil, fmt.Errorf("failed to read manifest file: %w", err)
 	}
 
 	var manifestFiles map[string]*model.ManifestFile
 
-	err = json.Unmarshal(file, &manifestFiles)
-	if err != nil {
-		if len(file) == 0 {
-			return nil, nil, fmt.Errorf("manifest file is empty: %w", err)
-		}
-
-		return nil, nil, fmt.Errorf("failed to parse manifest file: %w", err)
+	if err = json.Unmarshal(file, &manifestFiles); err != nil {
+		slog.WarnContext(ctx, "Invalid manifest file, treating it as missing", "file", manifestPath, "error", err)
+		return nil, os.ErrNotExist
 	}
 
-	fileMap := fms.convertToFileMap(manifestFiles)
+	for name, manifestFile := range manifestFiles {
+		if manifestFile == nil || manifestFile.ManifestFileMeta == nil {
+			slog.WarnContext(ctx, "Invalid manifest file, treating it as missing", "file", manifestPath, "entry", name)
+			return nil, os.ErrNotExist
+		}
+	}
 
-	return manifestFiles, fileMap, nil
+	return manifestFiles, nil
 }
 
 func (fms *FileManagerService) executeFileActions(ctx context.Context) (actionError error) {
