@@ -12,8 +12,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -45,7 +47,11 @@ const (
 	retryWait        = 50 * time.Millisecond
 	retryMaxWait     = 2 * time.Second
 	plusPath         = "/nginx-plus/agent"
+
+	minimumPlusPackageReleaseMajor = 37
 )
+
+var plusReleasePattern = regexp.MustCompile(`nginx-plus-r([0-9]+)\.[0-9]+\.[0-9]+(\.[0-9]+)?\)`)
 
 type (
 	ConnectionRequest struct {
@@ -352,6 +358,7 @@ func VerifyConnection(t *testing.T, instancesLength int, mockManagementPlaneAPIA
 			nginxInstanceID = nginxInstanceMeta.GetInstanceId()
 			assert.NotEmpty(t, nginxInstanceID)
 			assert.NotEmpty(t, nginxInstanceMeta.GetVersion())
+			verifyPlusPackageRelease(t, nginxInstanceMeta.GetVersion())
 
 			assert.NotEmpty(t, instance.GetInstanceRuntime().GetBinaryPath())
 
@@ -527,4 +534,23 @@ func VerifyUpdateDataPlaneStatus(t *testing.T, mockManagementPlaneAPIAddress str
 	assert.Equal(t, "/usr/sbin/nginx", instances[1].GetInstanceRuntime().GetBinaryPath())
 
 	assert.Equal(t, "/etc/nginx/nginx.conf", instances[1].GetInstanceRuntime().GetConfigPath())
+}
+
+// verifyPlusPackageRelease checks that package-installed NGINX Plus r37+ reports the
+// package component, e.g. "1.29.8 (nginx-plus-r37.0.9.1)".
+func verifyPlusPackageRelease(t *testing.T, version string) {
+	t.Helper()
+
+	matches := plusReleasePattern.FindStringSubmatch(version)
+	if matches == nil {
+		return
+	}
+
+	major, err := strconv.Atoi(matches[1])
+	require.NoError(t, err)
+	if major < minimumPlusPackageReleaseMajor {
+		return
+	}
+
+	assert.NotEmpty(t, matches[2], "expected NGINX Plus version %q to include the package component", version)
 }

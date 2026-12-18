@@ -198,6 +198,60 @@ func TestNginxProcessParser_Parse(t *testing.T) {
 	}
 }
 
+type fakePackageVersionResolver struct {
+	versions map[string]string
+	calls    []string
+}
+
+func (f *fakePackageVersionResolver) FullVersion(_ context.Context, binaryPath, binaryVersion string) string {
+	f.calls = append(f.calls, binaryPath+"|"+binaryVersion)
+	if version, ok := f.versions[binaryVersion]; ok {
+		return version
+	}
+
+	return binaryVersion
+}
+
+func TestNginxProcessParser_Parse_R37PlusPackageVersion(t *testing.T) {
+	ctx := context.Background()
+	binaryPath := filepath.Join(t.TempDir(), "nginx")
+	require.NoError(t, os.WriteFile(binaryPath, []byte("nginx"), 0o600))
+
+	versionOutput := `nginx version: nginx/1.26.0 (nginx-plus-r37.3.0)
+built by gcc 12.2.0
+configure arguments: ` + fmt.Sprintf(plusConfigArgs, t.TempDir())
+
+	mockExec := &execfakes.FakeExecInterface{}
+	mockExec.RunCmdReturns(bytes.NewBufferString(versionOutput), nil)
+
+	resolver := &fakePackageVersionResolver{
+		versions: map[string]string{
+			"1.26.0 (nginx-plus-r37.3.0)": "1.26.0 (nginx-plus-r37.3.0.1)",
+		},
+	}
+	parser := NewNginxProcessParser()
+	parser.executer = mockExec
+	parser.packageVersionResolver = resolver
+
+	process := &nginxprocess.Process{
+		PID:  1234,
+		PPID: 1,
+		Name: "nginx",
+		Cmd:  "nginx: master process " + binaryPath,
+		Exe:  binaryPath,
+	}
+	instances := parser.Parse(ctx, []*nginxprocess.Process{process})
+
+	require.Len(t, instances, 1)
+	for _, instance := range instances {
+		assert.Equal(t, mpi.InstanceMeta_INSTANCE_TYPE_NGINX_PLUS,
+			instance.GetInstanceMeta().GetInstanceType())
+		assert.Equal(t, "1.26.0 (nginx-plus-r37.3.0.1)",
+			instance.GetInstanceMeta().GetVersion())
+	}
+	assert.Equal(t, []string{binaryPath + "|1.26.0 (nginx-plus-r37.3.0)"}, resolver.calls)
+}
+
 func TestNginxProcessParser_Parse_Processes(t *testing.T) {
 	ctx := context.Background()
 	modulePath := t.TempDir() + "/usr/lib/nginx/modules"
