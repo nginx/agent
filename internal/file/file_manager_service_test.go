@@ -73,6 +73,141 @@ func TestFileManagerService_ConfigApply_Add(t *testing.T) {
 	assert.True(t, fileManagerService.rollbackManifest)
 }
 
+func TestFileManagerService_ConfigApply_ManifestRecovery(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		missing bool
+	}{
+		{name: "Test 1: Missing manifest", missing: true},
+		{name: "Test 2: Empty manifest"},
+		{name: "Test 3: Truncated manifest", content: `{"nginx.conf":`},
+		{name: "Test 4: Invalid JSON", content: `not JSON`},
+		{name: "Test 5: Invalid manifest type", content: `[]`},
+		{name: "Test 6: Missing file metadata", content: `{"nginx.conf":{}}`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			tempDir := t.TempDir()
+			filePath := filepath.Join(tempDir, "nginx.conf")
+			oldFilePath := filepath.Join(tempDir, "old.conf")
+			fileContent := []byte("events {}")
+			fileHash := files.GenerateHash(fileContent)
+			require.NoError(t, os.WriteFile(oldFilePath, fileContent, 0o600))
+
+			client := &v1fakes.FakeFileServiceClient{}
+			client.GetFileReturns(&mpi.GetFileResponse{
+				Contents: &mpi.FileContents{Contents: fileContent},
+			}, nil)
+			agentConfig := types.AgentConfig()
+			agentConfig.LibDir = tempDir
+			agentConfig.AllowedDirectories = []string{tempDir}
+			service := NewFileManagerService(client, agentConfig, &sync.RWMutex{})
+			oldOverview := protos.FileOverview(oldFilePath, fileHash)
+			oldFiles := files.ConvertToMapOfFiles(oldOverview.GetFiles())
+			require.NoError(t, service.UpdateCurrentFilesOnDisk(ctx, oldFiles, true))
+
+			if test.missing {
+				require.NoError(t, os.Remove(service.manifestFilePath))
+			} else {
+				require.NoError(t, os.WriteFile(service.manifestFilePath, []byte(test.content), 0o600))
+			}
+
+			overview := protos.FileOverview(filePath, fileHash)
+			request := protos.CreateConfigApplyRequest(overview)
+			status, err := service.ConfigApply(ctx, request)
+			require.NoError(t, err)
+			require.Equal(t, model.OK, status)
+			assert.NoFileExists(t, oldFilePath)
+			data, err := os.ReadFile(filePath)
+			require.NoError(t, err)
+			assert.Equal(t, fileContent, data)
+
+			manifest, err := service.manifestFile(ctx)
+			require.NoError(t, err)
+			newFiles := files.ConvertToMapOfFiles(overview.GetFiles())
+			assert.Equal(t, service.convertToManifestFileMap(newFiles, false), manifest)
+
+			require.NoError(t, service.Rollback(ctx, overview.GetConfigVersion().GetInstanceId()))
+			assert.FileExists(t, oldFilePath)
+			assert.NoFileExists(t, filePath)
+			manifest, err = service.manifestFile(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, service.convertToManifestFileMap(oldFiles, true), manifest)
+
+			service.ClearCache()
+			status, err = service.ConfigApply(ctx, request)
+			require.NoError(t, err)
+			require.Equal(t, model.OK, status)
+			service.ClearCache()
+			status, err = service.ConfigApply(ctx, request)
+			require.NoError(t, err)
+			assert.Equal(t, model.NoChange, status)
+			assert.Equal(t, 2, client.GetFileCallCount())
+		})
+	}
+}
+
+func TestFileManagerService_ConfigApply_ManifestRecoveryNoChanges(t *testing.T) {
+	ctx := t.Context()
+	tempDir := t.TempDir()
+	filePath := filepath.Join(tempDir, "nginx.conf")
+	fileContent := []byte("events {}")
+	require.NoError(t, os.WriteFile(filePath, fileContent, 0o600))
+	overview := protos.FileOverview(filePath, files.GenerateHash(fileContent))
+	currentFiles := files.ConvertToMapOfFiles(overview.GetFiles())
+
+	client := &v1fakes.FakeFileServiceClient{}
+	agentConfig := types.AgentConfig()
+	agentConfig.LibDir = tempDir
+	agentConfig.AllowedDirectories = []string{tempDir}
+	service := NewFileManagerService(client, agentConfig, &sync.RWMutex{})
+	require.NoError(t, service.UpdateCurrentFilesOnDisk(ctx, currentFiles, true))
+	require.NoError(t, os.WriteFile(service.manifestFilePath, nil, 0o600))
+
+	status, err := service.ConfigApply(ctx, protos.CreateConfigApplyRequest(overview))
+	require.NoError(t, err)
+	assert.Equal(t, model.NoChange, status)
+	assert.Zero(t, client.GetFileCallCount())
+	manifest, err := service.manifestFile(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, service.convertToManifestFileMap(currentFiles, true), manifest)
+}
+
+func TestFileManagerService_UpdateManifestFile_Recovery(t *testing.T) {
+	tempDir := t.TempDir()
+	agentConfig := types.AgentConfig()
+	agentConfig.LibDir = tempDir
+	service := NewFileManagerService(&v1fakes.FakeFileServiceClient{}, agentConfig, &sync.RWMutex{})
+	filePath := filepath.Join(tempDir, "nginx.conf")
+	fileHash := files.GenerateHash([]byte("events {}"))
+	currentFiles := files.ConvertToMapOfFiles(protos.FileOverview(filePath, fileHash).GetFiles())
+
+	for _, content := range []string{"", `{"nginx.conf":`, `not JSON`} {
+		require.NoError(t, os.WriteFile(service.manifestFilePath, []byte(content), 0o600))
+		require.NoError(t, service.UpdateManifestFile(t.Context(), currentFiles, true))
+		manifest, err := service.manifestFile(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, service.convertToManifestFileMap(currentFiles, true), manifest)
+	}
+}
+
+func TestFileManagerService_ManifestReadError(t *testing.T) {
+	agentConfig := types.AgentConfig()
+	agentConfig.LibDir = t.TempDir()
+	service := NewFileManagerService(&v1fakes.FakeFileServiceClient{}, agentConfig, &sync.RWMutex{})
+	require.NoError(t, os.Mkdir(service.manifestFilePath, 0o700))
+
+	_, err := service.DetermineFileActions(t.Context(), nil, nil)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, os.ErrNotExist)
+	err = service.UpdateManifestFile(t.Context(), nil, true)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestFileManagerService_ConfigApply_Add_LargeFile(t *testing.T) {
 	ctx := context.Background()
 	tempDir := t.TempDir()
@@ -1054,7 +1189,7 @@ func TestFileManagerService_UpdateManifestFile(t *testing.T) {
 			updateErr := fileManagerService.UpdateManifestFile(ctx, test.currentFiles, test.referenced)
 			require.NoError(tt, updateErr)
 
-			manifestFiles, _, manifestErr := fileManagerService.manifestFile()
+			manifestFiles, manifestErr := fileManagerService.manifestFile(ctx)
 			require.NoError(tt, manifestErr)
 			assert.Equal(tt, test.expectedFiles, manifestFiles)
 		})

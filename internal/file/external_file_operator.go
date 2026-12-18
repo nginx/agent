@@ -260,7 +260,7 @@ func (efo *ExternalFileOperator) setupHTTPClient(ctx context.Context, proxyURLSt
 func (efo *ExternalFileOperator) addConditionalHeaders(ctx context.Context, req *http.Request, fileName string) {
 	slog.DebugContext(ctx, "Proxy configured; adding headers to GET request.")
 
-	manifestFiles, _, manifestFileErr := efo.fileManagerService.manifestFile()
+	manifestFiles, manifestFileErr := efo.fileManagerService.manifestFile(ctx)
 
 	if manifestFileErr != nil && !errors.Is(manifestFileErr, os.ErrNotExist) {
 		slog.WarnContext(ctx, "Error reading manifest file for headers", "error", manifestFileErr)
