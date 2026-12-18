@@ -30,16 +30,24 @@ const (
 )
 
 type (
+	packageVersionResolver interface {
+		FullVersion(ctx context.Context, binaryPath, binaryVersion string) string
+	}
+
 	NginxProcessParser struct {
-		executer exec.ExecInterface
+		executer               exec.ExecInterface
+		packageVersionResolver packageVersionResolver
 	}
 )
 
 var _ processParser = (*NginxProcessParser)(nil)
 
 func NewNginxProcessParser() *NginxProcessParser {
+	executer := &exec.Exec{}
+
 	return &NginxProcessParser{
-		executer: &exec.Exec{},
+		executer:               executer,
+		packageVersionResolver: nginx.NewPackageVersionResolver(executer),
 	}
 }
 
@@ -125,6 +133,8 @@ func (npp *NginxProcessParser) info(ctx context.Context, proc *nginxprocess.Proc
 	if err != nil {
 		return nil, err
 	}
+	nginxInfo.Version = npp.packageVersionResolver.FullVersion(ctx, nginxInfo.ExePath, nginxInfo.Version)
+
 	loadableModules := loadableModules(nginxInfo)
 	nginxInfo.LoadableModules = loadableModules
 

@@ -405,6 +405,12 @@ jobs:
           - tag: "r37.0-debian"
             release: "debian"
             path: "/nginx-plus/agent"
+          - tag: "ubi"
+            release: "redhatenterprise"
+            path: "/nginx-plus/agent"
+          - tag: "r37.0-ubi"
+            release: "redhatenterprise"
+            path: "/nginx-plus/agent"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
