@@ -360,7 +360,7 @@ func TestFileWatcherService_Watch_CoalescesRapidEventsAfterIdle(t *testing.T) {
 
 	tempDir := t.TempDir()
 	agentConfig := types.AgentConfig()
-	agentConfig.Watchers.FileWatcher.MonitoringFrequency = 100 * time.Millisecond
+	agentConfig.Watchers.FileWatcher.MonitoringFrequency = 200 * time.Millisecond
 	agentConfig.AllowedDirectories = []string{tempDir}
 
 	channel := make(chan FileUpdateMessage, 4)
@@ -378,13 +378,13 @@ func TestFileWatcherService_Watch_CoalescesRapidEventsAfterIdle(t *testing.T) {
 		Includes: []string{filepath.Join(tempDir, "*.conf")},
 	})
 
-	// Drain initial watcher-add notification and sit idle across multiple ticks.
+	// Drain initial watcher-add notification and sit idle past a tick, landing mid-interval.
 	select {
 	case <-channel:
 	case <-time.After(time.Second):
 		t.Fatal("expected initial file update event")
 	}
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 
 	// Mimic CopyFileToContainer: create/truncate, write, and chmod in rapid succession.
 	target := filepath.Join(tempDir, "nginx.conf")
@@ -405,6 +405,6 @@ func TestFileWatcherService_Watch_CoalescesRapidEventsAfterIdle(t *testing.T) {
 	select {
 	case msg := <-channel:
 		t.Fatalf("unexpected duplicate file update event: %+v", msg)
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(350 * time.Millisecond):
 	}
 }

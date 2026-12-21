@@ -66,6 +66,11 @@ func (s *AuxiliaryTestSuite) TestAuxiliary_Test1_Connection() {
 	commandResponses := utils.ManagementPlaneResponses(s.T(), 1, utils.MockManagementPlaneAPIAddress)
 	s.Equal(mpi.CommandResponse_COMMAND_STATUS_OK, commandResponses[0].GetCommandResponse().GetStatus())
 	s.Equal("Successfully updated all files", commandResponses[0].GetCommandResponse().GetMessage())
+
+	// Drain initial auxiliary file sync before Test2 restarts the container so it cannot retry into Test3.
+	auxResponses := utils.ManagementPlaneResponses(s.T(), 1, utils.AuxiliaryMockManagementPlaneAPIAddress)
+	s.Equal(mpi.CommandResponse_COMMAND_STATUS_OK, auxResponses[0].GetCommandResponse().GetStatus())
+	s.Equal("Successfully updated all files", auxResponses[0].GetCommandResponse().GetMessage())
 	slog.Info("finished auxiliary command server connection test")
 }
 
@@ -96,11 +101,6 @@ func (s *AuxiliaryTestSuite) TestAuxiliary_Test2_Reconnection() {
 
 	currentID := utils.VerifyConnection(s.T(), 2, utils.AuxiliaryMockManagementPlaneAPIAddress)
 	s.Equal(originalID, currentID)
-
-	// Wait for post-reconnection file sync so its response does not race with the next test.
-	auxResponses := utils.ManagementPlaneResponses(s.T(), 1, utils.AuxiliaryMockManagementPlaneAPIAddress)
-	s.Equal(mpi.CommandResponse_COMMAND_STATUS_OK, auxResponses[0].GetCommandResponse().GetStatus())
-	s.Equal("Successfully updated all files", auxResponses[0].GetCommandResponse().GetMessage())
 	slog.Info("finished auxiliary command server reconnection test")
 }
 
