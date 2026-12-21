@@ -24,7 +24,7 @@ description: 'Embedded OpenTelemetry Collector, Weaver metric catalogs, mdatagen
 
 ## Checklist & Gotchas
 
-1. **New OSS/Plus metric**: Edit `catalog/{nginx,nginxplus}/*.yaml` -> run `make *-metadata-gen` -> record via `s.mb.Record<Metric>DataPoint(...)` in scraper -> update receiver unit tests and `test/integration/metrics/` (`metrics_test.go`, `metrics_utils.go`).
+1. **New OSS/Plus metric**: Edit `catalog/{nginx,nginxplus}/*.yaml` -> run `make *-metadata-gen` -> record via `s.mb.Record<Metric>DataPoint(...)` in scraper -> update receiver unit tests, `test/integration/metrics/metrics_test.go`, and `test/integration/utils/metrics_utils.go`.
 2. **`otelcol.tmpl` edits**: Quote string fields (`"{{- .Field -}}"`) and preserve indentation for both single-instance (`nginx:`) and multi-instance (`nginx/{{ .InstanceID }}:`) blocks; validate in `settings_test.go` / `build_test.go`.
 3. **NAP syslog timestamps**: `otel_collector_plugin.go` transforms ISO-8601 to UTC RFC 3164 (`Jan _2 15:04:05`, space-padded single-digit day) -- cover changes in `nap_syslog_timestamp_test.go`.
-4. **Linter & leaks**: Alias `go.opentelemetry.io/otel/sdk/metric` as `metricSdk` (`importas`). Every receiver runs `goleak.VerifyTestMain(m)` (`generated_package_test.go`) -- close tailers and `http.Transport.CloseIdleConnections()` in `Shutdown()`.
+4. **Leaks**: Every receiver runs `goleak.VerifyTestMain(m)` (`generated_package_test.go`) -- close tailers and `http.Transport.CloseIdleConnections()` in `Shutdown()`.

@@ -7,15 +7,14 @@ description: 'Unit tests, race detector, counterfeiter fakes, goleak checks, tes
 
 ## Key Rules & `_test.go` Linters
 
-- **Unit vs Race**: Run both `make unit-test` (`CGO_ENABLED=0`, includes `./pkg/...`) and `make race-condition-test` (`CGO_ENABLED=1 -race`, omits `./pkg/...` -- run `CGO_ENABLED=1 go test -race ./pkg/...` when editing `pkg/`). Fast single-package run: `CGO_ENABLED=0 go test -count=1 ./internal/<pkg>/...`.
-- **Table test naming (`CONTRIBUTING.md`)**: Prefix every case name with `"Test 1: ..."`, `"Test 2: ..."`.
+- **Fast single-package run**: `CGO_ENABLED=0 go test -count=1 ./internal/<pkg>/...` (also run `CGO_ENABLED=1 go test -race ./pkg/...` when editing `pkg/`, since `make race-condition-test` omits it).
 - **`.golangci.yml` on `_test.go`**:
   - `testifylint`: `assert.Equal(t, expected, actual)`; `require.*` before dereferencing; in `testify/suite` call `s.Equal(...)` / `s.Require().NoError(...)` **without** passing `s.T()`.
   - `thelper`: Helper functions take `t *testing.T` / `tb testing.TB` **first** and call `t.Helper()` on line 1.
   - `usetesting`: Use `t.TempDir()`, `t.Setenv()`, `t.Context()`.
   - `nlreturn` & `revive`: Blank line before `return` in multi-line blocks; `revive` complexity `<= 12` and `<= 5` args still apply to test helpers (`cyclop`/`goconst` are excluded on `*_test.go`).
 - **Fakes & Fixtures**: Regenerate `//counterfeiter:generate` mocks via `go generate ./internal/<pkg>/...` (never edit `*fakes/`). Reuse `busfakes.NewFakeMessagePipe()`, `test/types/config.go` (`types.AgentConfig()`), `test/protos/`, `test/helpers/`, and `test/stub/logger.go`.
-- **`goleak`**: `cmd/agent/package_test.go` and all custom OTel receivers enforce `goleak.VerifyTestMain(m)`. Always `defer plugin.Close(ctx)` / `Shutdown(ctx)` after `Init` / `Start`.
+- **`goleak`**: `cmd/agent/package_test.go` and custom OTel receivers run `goleak.VerifyTestMain(m)` -- `defer plugin.Close(ctx)` / `Shutdown(ctx)` after `Init` / `Start`.
 
 ## Container Integration Tests & Local Harness
 

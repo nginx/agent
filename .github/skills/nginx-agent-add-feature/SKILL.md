@@ -12,16 +12,16 @@ Multi-layer implementation order: `.proto` + `buf generate` -> `pkg/` & `interna
 1. *(If feature gate)* Add constant in `pkg/config/features.go` and `DefaultFeatures()` in `defaults.go`.
 2. Add Viper key in `flags.go` (`pre(ParentKey) + "my_option"` -- `KeyDelimiter = "_"` auto-binds `NGINX_AGENT_<UPPER_KEY>`) and default `DefMyOption` in `defaults.go`.
 3. Add struct field in `types.go` with `tagalign` order (`json`, `yaml`, `yml`, `toml`, `mapstructure`, `binding`, `validate`).
-4. Register flag/default in `registerFlags()` (`config.go` -- unregistered `NGINX_AGENT_*` vars trigger deprecation warnings in `checkDeprecatedEnvVars()`) and resolve/validate in `ResolveConfig()` (use `ValidateFilePath()` for paths).
-5. *(If remote-configurable)* Map in `mapper.go` (`FromAgentRemoteConfigProto` / `ToAgentConfigProto`).
+4. Register flag/default in `registerFlags()` (`config.go` -- unregistered `NGINX_AGENT_*` vars trigger deprecation warnings in `checkDeprecatedEnvVars()`) and resolve/validate in `ResolveConfig()` (use `isAllowedDir()` / `resolveAllowedDirectories()` for path options).
+5. *(If remote-configurable)* Map in `mapper.go` (`FromAgentRemoteConfigProto` and any relevant `To*Proto` helper).
 6. Update `nginx-agent.conf` (commented), `test/types/config.go` (`AgentConfig()`), and `config_test.go` / `mapper_test.go`.
 
 ## 2. MPI gRPC Message or RPC (`api/grpc/mpi/v1/`)
 
 1. Edit `command.proto`, `common.proto`, or `files.proto` with `buf/validate/validate.proto` (`[(buf.validate.field)...]`). Never reuse/renumber tags (`reserved N;`).
-2. Run `cd api/grpc && go run github.com/bufbuild/buf/cmd/buf@v1.30.1 generate` (updates `*.pb*.go` and `docs/proto/protos.md`), plus `go generate ./api/grpc/mpi/v1/...` if service RPCs changed.
+2. Run `make generate` (or `buf generate` in `api/grpc/` using the `BUF` version in `Makefile.tools` -- updates `*.pb*.go` and `docs/proto/protos.md`), plus `go generate ./api/grpc/mpi/v1/...` if service RPCs changed.
 3. Update builders in `internal/datasource/proto/` and `test/protos/`. Always use `GetField()` getters (`protogetter`).
-4. Handle in `CommandPlugin.handleManagementPlaneRequest()` (`internal/command/command_plugin.go`): enforce `IsFeatureEnabled(...)` and block mutating requests when `commandServerType == model.Auxiliary`.
+4. Handle in `CommandPlugin.monitorSubscribeChannel()` (`internal/command/command_plugin.go`): enforce `IsFeatureEnabled(...)` and block mutating requests when `commandServerType == model.Auxiliary`.
 5. Update `test/mock/grpc/` if covered by integration tests.
 
 ## 3. Bus Topic, Watcher, or Plugin

@@ -21,23 +21,10 @@ description: 'Workflow, verification gates, severity ladder, and output format f
 
 ## Verdicts & Completeness Gate
 
-Only two severities: **Blocking** (verified bug, security/isolation bypass, race/leak, wire break, missing test, or missing generated artifact) and **Non-blocking** (verified maintainability or non-security edge-case gap).
+Only two severities:
 
-| Check | Verdict if Violated |
-| --- | --- |
-| File read/write/delete bypasses `allowed_directories` or `ValidateFilePath()`, or exceeds `0600`/`0750` perms | **Blocking** |
-| `ConfigApply` path returns without `completeConfigApply()` / `EnableWatchersTopic` | **Blocking** (watchers stay disabled) |
-| `model.Auxiliary` plugin allowed to apply configs, update files, or run mutating Plus actions | **Blocking** |
-| Uncoordinated breaking change in `api/grpc/mpi/v1/*.proto` or exported `pkg/*` API | **Blocking** |
-| `.proto` changed without regenerated `*.pb*.go`, `docs/proto/protos.md`, and `v1fakes/` (if RPCs changed) | **Blocking** |
-| `//counterfeiter:generate` interface changed without regenerated `*fakes/fake_*.go` | **Blocking** |
-| `catalog/{nginx,nginxplus}/*.yaml` changed without `make *-metadata-gen` (or `nginx{,plus}receiver/metadata.yaml` edited directly) | **Blocking** |
-| `certificate` / `containermetrics` `metadata.yaml` changed without `go generate` | **Blocking** |
-| Goroutine spawned without `ctx` cancel + `WaitGroup` wait in `Close(ctx)`, or shared plugin state accessed without mutex | **Blocking** |
-| `.nfpm.yaml` changed without checking `scripts/packages/.local-nfpm.yaml` (and `scripts/selinux/` on new host paths) | **Blocking** |
-| Plus certs/JWT copied into Docker layer (`COPY`) or GitHub Action unpinned / missing fork+bot `if:` gate on `get-from-vault` | **Blocking** |
-| Behaviour or validation change without unit/negative test, or dirty `go.mod`/`go.sum` | **Blocking** |
-| New table-driven test cases missing `Test 1:` prefix | **Non-blocking** |
+- **Blocking**: Any violation of the Key Invariants in `.github/copilot-instructions.md` or the routed `nginx-agent-*` skill rules (filesystem/`allowed_directories` or perm limits, `ConfigApply` missing `completeConfigApply()`, `model.Auxiliary` mutating state, uncoordinated `api/grpc/mpi/v1` or `pkg/*` wire/API break, goroutine leak or unguarded shared plugin state, `.nfpm.yaml` / `.local-nfpm.yaml` / SELinux drift, Docker layer secret `COPY`, unpinned Action or missing fork/bot `if:` gate on `get-from-vault`), missing regenerated artifacts (`*.pb*.go`, `docs/proto/protos.md`, `*fakes/`, Weaver/`mdatagen` metadata), behaviour/validation change without unit/negative test, or dirty `go.mod`/`go.sum`.
+- **Non-blocking**: Verified maintainability gap, non-security edge case, or new table-driven test cases missing the `Test 1:` prefix.
 
 ## Output Format (omit empty sections)
 

@@ -39,7 +39,7 @@ Pre-push gate (`lefthook.yml`): `make generate` -> `make lint` -> `make format` 
 
 | Skill | Load when |
 | --- | --- |
-| `nginx-agent-structure` | Tracing `MessagePipe` topics, `Command` vs `Auxiliary` planes, Config Apply/rollback, gRPC/watcher bugs, or codegen |
+| `nginx-agent-structure` | Tracing `MessagePipe` topics, `Command` vs `Auxiliary` planes, Config Apply/rollback, or gRPC/watcher bugs |
 | `nginx-agent-add-feature` | Adding config/env keys, MPI `.proto` RPCs/messages, bus topics/plugins, or NGINX Plus API actions |
 | `nginx-agent-otel-metrics` | Changing `catalog/` metrics, OTel receivers/processors, `otelcol.tmpl`, or debugging missing metrics |
 | `nginx-agent-testing` | Writing/running unit, `-race`, `counterfeiter` fake, `goleak`, `testcontainers`, or local mock-server tests |
@@ -48,7 +48,7 @@ Pre-push gate (`lefthook.yml`): `make generate` -> `make lint` -> `make format` 
 
 ## Key Invariants
 
-- **Filesystem security**: Every management-plane file path must pass `allowed_directories` (`FileManagerService`) and `ValidateFilePath()` (`regexInvalidPath` blocks `..`, `*`, whitespace, control chars). Keep file perms `<= 0600` and dir perms `<= 0750` (`gosec` G301/G302/G306).
+- **Filesystem security**: Every management-plane file path must pass `allowed_directories` (`FileManagerService.checkAllowedDirectory()` -> `Config.IsDirectoryAllowed()`; `resolveAllowedDirectories()` blocks `..`, `*`, whitespace, and control chars via `regexInvalidPath`). Keep file perms `<= 0600` and dir perms `<= 0750` (`gosec` G301/G302/G306).
 - **Never hand-edit generated files**: `*.pb.go`, `*_grpc.pb.go`, `*.pb.validate.go`, `docs/proto/protos.md` (`buf generate`); `*fakes/fake_*.go` (`counterfeiter`); `internal/collector/{nginx,nginxplus}receiver/metadata.yaml` (`make *-metadata-gen`); `internal/collector/**/internal/metadata/**` (`mdatagen`).
 - **Dual-plane isolation**: `model.Command` (read/write) and `model.Auxiliary` (read-only) share `manifestLock` (`*sync.RWMutex`) and route bus events via `logger.ServerTypeContextKey`. Auxiliary plugins must never subscribe to `ConfigApplyRequestTopic`/`ContentUpdateRequestTopic` or mutate state.
 - **Config apply atomicity**: Every exit path of `ConfigApply` must re-enable watchers (`completeConfigApply()` -> `EnableWatchersTopic`); failures after disk mutation must run `FileManagerService.Rollback()`.
@@ -58,4 +58,4 @@ Pre-push gate (`lefthook.yml`): `make generate` -> `make lint` -> `make format` 
 
 ## Code Review
 
-Load [`nginx-agent-code-review`](/.github/skills/nginx-agent-code-review/SKILL.md). Comment only at >80% confidence with verified file+line citations, check NGINX/Agent docs before flagging behaviour, and never quote credentials.
+Load the `nginx-agent-code-review` skill (`.github/skills/nginx-agent-code-review/SKILL.md`). Comment only at >80% confidence with verified file+line citations, check NGINX/Agent docs before flagging behaviour, and never quote credentials.
