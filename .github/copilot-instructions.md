@@ -46,6 +46,8 @@ Pre-push gate (`lefthook.yml`): `make generate` -> `make lint` -> `make format` 
 | `nginx-agent-packaging-ci` | Modifying `Makefile*`, `default.pgo`, `nfpm`, SELinux, `test/docker/`, or `.github/workflows/` |
 | `nginx-agent-code-review` | Reviewing a PR or branch diff |
 
+Keep `.github/copilot-instructions.md` and `.github/skills/*/SKILL.md` in sync in the same PR whenever your change alters documented commands, paths, topics, config/codegen wiring, packaging/CI, or invariants.
+
 ## Key Invariants
 
 - **Filesystem security**: Every management-plane file path must pass `allowed_directories` (`FileManagerService.checkAllowedDirectory()` -> `Config.IsDirectoryAllowed()`; `resolveAllowedDirectories()` blocks `..`, `*`, whitespace, and control chars via `regexInvalidPath`). Keep file perms `<= 0600` and dir perms `<= 0750` (`gosec` G301/G302/G306).

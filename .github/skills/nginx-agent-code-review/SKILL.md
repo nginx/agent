@@ -24,7 +24,7 @@ description: 'Workflow, verification gates, severity ladder, and output format f
 Only two severities:
 
 - **Blocking**: Any violation of the Key Invariants in `.github/copilot-instructions.md` or the routed `nginx-agent-*` skill rules (filesystem/`allowed_directories` or perm limits, `ConfigApply` missing `completeConfigApply()`, `model.Auxiliary` mutating state, uncoordinated `api/grpc/mpi/v1` or `pkg/*` wire/API break, goroutine leak or unguarded shared plugin state, `.nfpm.yaml` / `.local-nfpm.yaml` / SELinux drift, Docker layer secret `COPY`, unpinned Action or missing fork/bot `if:` gate on `get-from-vault`), missing regenerated artifacts (`*.pb*.go`, `docs/proto/protos.md`, `*fakes/`, Weaver/`mdatagen` metadata), behaviour/validation change without unit/negative test, or dirty `go.mod`/`go.sum`.
-- **Non-blocking**: Verified maintainability gap, non-security edge case, or new table-driven test cases missing the `Test 1:` prefix.
+- **Non-blocking**: Verified maintainability gap, non-security edge case, new table-driven test cases missing the `Test 1:` prefix, or stale `.github/copilot-instructions.md` / `.github/skills/*/SKILL.md` after changing documented commands, paths, topics, or invariants.
 
 ## Output Format (omit empty sections)
 
