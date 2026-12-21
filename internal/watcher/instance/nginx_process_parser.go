@@ -31,7 +31,7 @@ const (
 
 type (
 	packageVersionResolver interface {
-		FullVersion(ctx context.Context, binaryPath, binaryVersion string) string
+		FullVersion(ctx context.Context, pid int32, binaryVersion string) string
 	}
 
 	NginxProcessParser struct {
@@ -133,7 +133,7 @@ func (npp *NginxProcessParser) info(ctx context.Context, proc *nginxprocess.Proc
 	if err != nil {
 		return nil, err
 	}
-	nginxInfo.Version = npp.packageVersionResolver.FullVersion(ctx, nginxInfo.ExePath, nginxInfo.Version)
+	nginxInfo.Version = npp.packageVersionResolver.FullVersion(ctx, proc.PID, nginxInfo.Version)
 
 	loadableModules := loadableModules(nginxInfo)
 	nginxInfo.LoadableModules = loadableModules

@@ -203,8 +203,8 @@ type fakePackageVersionResolver struct {
 	calls    []string
 }
 
-func (f *fakePackageVersionResolver) FullVersion(_ context.Context, binaryPath, binaryVersion string) string {
-	f.calls = append(f.calls, binaryPath+"|"+binaryVersion)
+func (f *fakePackageVersionResolver) FullVersion(_ context.Context, pid int32, binaryVersion string) string {
+	f.calls = append(f.calls, fmt.Sprintf("%d|%s", pid, binaryVersion))
 	if version, ok := f.versions[binaryVersion]; ok {
 		return version
 	}
@@ -249,7 +249,7 @@ configure arguments: ` + fmt.Sprintf(plusConfigArgs, t.TempDir())
 		assert.Equal(t, "1.26.0 (nginx-plus-r37.3.0.1)",
 			instance.GetInstanceMeta().GetVersion())
 	}
-	assert.Equal(t, []string{binaryPath + "|1.26.0 (nginx-plus-r37.3.0)"}, resolver.calls)
+	assert.Equal(t, []string{"1234|1.26.0 (nginx-plus-r37.3.0)"}, resolver.calls)
 }
 
 func TestNginxProcessParser_Parse_Processes(t *testing.T) {
