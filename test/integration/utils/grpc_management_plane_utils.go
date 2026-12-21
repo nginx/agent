@@ -524,6 +524,7 @@ func VerifyUpdateDataPlaneStatus(t *testing.T, mockManagementPlaneAPIAddress str
 	}
 
 	assert.NotEmpty(t, instances[1].GetInstanceMeta().GetVersion())
+	verifyPlusPackageRelease(t, instances[1].GetInstanceMeta().GetVersion())
 
 	// Verify NGINX instance configuration
 

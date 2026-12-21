@@ -23,13 +23,28 @@ import (
 )
 
 const (
-	packageQueryTimeout      = 5 * time.Second
-	packageDBRetryInterval   = 10 * time.Minute
-	minimumPlusPackageMajor  = 37
-	packageVersionMatchCount = 5
-	ownerPathSplitLimit      = 2
-	nginxPlusPackageName     = "nginx-plus"
+	packageQueryTimeout        = 5 * time.Second
+	packageLookupRetryInterval = time.Minute
+	minimumPlusPackageMajor    = 37
+	packageVersionMatchCount   = 5
+	ownerPathSplitLimit        = 2
+	nginxPlusPackageName       = "nginx-plus"
+	dpkgStatusFile             = "/var/lib/dpkg/status"
+	apkInstalledFile           = "/lib/apk/db/installed"
 )
+
+var rpmDBFiles = []string{
+	"/var/lib/rpm/rpmdb.sqlite",
+	"/var/lib/rpm/rpmdb.sqlite-wal",
+	"/var/lib/rpm/rpmdb.sqlite-shm",
+	"/var/lib/rpm/Packages",
+	"/var/lib/rpm/Packages.db",
+	"/usr/lib/sysimage/rpm/rpmdb.sqlite",
+	"/usr/lib/sysimage/rpm/rpmdb.sqlite-wal",
+	"/usr/lib/sysimage/rpm/rpmdb.sqlite-shm",
+	"/usr/lib/sysimage/rpm/Packages",
+	"/usr/lib/sysimage/rpm/Packages.db",
+}
 
 type packageManager string
 
@@ -158,9 +173,12 @@ func (r *PackageVersionResolver) installedPackageVersion(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// Successful lookups are reused until the package database changes. Misses may be
+	// caused by transient query failures, so they are retried after a short interval.
 	if entry, ok := r.entries[key]; ok &&
 		entry.snapshot == snapshot &&
-		(snapshot.identified || now.Sub(entry.checkedAt) < packageDBRetryInterval) {
+		((snapshot.identified && entry.packageValue != "") ||
+			now.Sub(entry.checkedAt) < packageLookupRetryInterval) {
 		return entry.packageValue, snapshot.manager
 	}
 
@@ -408,26 +426,13 @@ func formatBinaryRelease(release packageRelease) string {
 }
 
 func installedPackageDBSnapshot(executer exec.ExecInterface) packageDBSnapshot {
-	if snapshot := packageDBSnapshotForFiles(dpkgManager, "/var/lib/dpkg/status"); snapshot.identified {
+	if snapshot := packageDBSnapshotForFiles(dpkgManager, dpkgStatusFile); snapshot.identified {
 		return snapshot
 	}
-	if snapshot := packageDBSnapshotForFiles(apkManager, "/lib/apk/db/installed"); snapshot.identified {
+	if snapshot := packageDBSnapshotForFiles(apkManager, apkInstalledFile); snapshot.identified {
 		return snapshot
 	}
-
-	rpmFiles := []string{
-		"/var/lib/rpm/rpmdb.sqlite",
-		"/var/lib/rpm/rpmdb.sqlite-wal",
-		"/var/lib/rpm/rpmdb.sqlite-shm",
-		"/var/lib/rpm/Packages",
-		"/var/lib/rpm/Packages.db",
-		"/usr/lib/sysimage/rpm/rpmdb.sqlite",
-		"/usr/lib/sysimage/rpm/rpmdb.sqlite-wal",
-		"/usr/lib/sysimage/rpm/rpmdb.sqlite-shm",
-		"/usr/lib/sysimage/rpm/Packages",
-		"/usr/lib/sysimage/rpm/Packages.db",
-	}
-	if snapshot := packageDBSnapshotForFiles(rpmManager, rpmFiles...); snapshot.identified {
+	if snapshot := packageDBSnapshotForFiles(rpmManager, rpmDBFiles...); snapshot.identified {
 		return snapshot
 	}
 

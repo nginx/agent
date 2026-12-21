@@ -343,7 +343,7 @@ func TestPackageVersionResolverCache(t *testing.T) {
 		assert.Equal(t, 4, executer.RunCmdCallCount())
 	})
 
-	t.Run("Test 2: Unknown database location retries after ten minutes", func(t *testing.T) {
+	t.Run("Test 2: Unknown database location retries after the retry interval", func(t *testing.T) {
 		resolver, executer, setVersion := newPackageVersionResolverTest(t, dpkgManager, false)
 		setVersion("37.3.0-1~noble")
 		binaryPath := testNginxBinary(t)
@@ -351,7 +351,7 @@ func TestPackageVersionResolverCache(t *testing.T) {
 		resolver.now = func() time.Time { return now }
 
 		first := resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
-		now = now.Add(packageDBRetryInterval - time.Second)
+		now = now.Add(packageLookupRetryInterval - time.Second)
 		second := resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
 		assert.Equal(t, first, second)
 		assert.Equal(t, 2, executer.RunCmdCallCount())
@@ -359,6 +359,35 @@ func TestPackageVersionResolverCache(t *testing.T) {
 		now = now.Add(time.Second)
 		_ = resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
 		assert.Equal(t, 4, executer.RunCmdCallCount())
+	})
+
+	t.Run("Test 3: Transient query failure is retried with unchanged database", func(t *testing.T) {
+		resolver, executer, setVersion := newPackageVersionResolverTest(t, dpkgManager, true)
+		setVersion("37.3.0-1~noble")
+		binaryPath := testNginxBinary(t)
+		now := time.Now()
+		resolver.now = func() time.Time { return now }
+
+		succeed := executer.RunCmdStub
+		executer.RunCmdStub = func(context.Context, string, ...string) (*bytes.Buffer, error) {
+			return nil, context.DeadlineExceeded
+		}
+		first := resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
+		assert.Equal(t, "1.31.8 (nginx-plus-r37.3.0)", first)
+
+		executer.RunCmdStub = succeed
+		cached := resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
+		assert.Equal(t, "1.31.8 (nginx-plus-r37.3.0)", cached)
+		assert.Equal(t, 1, executer.RunCmdCallCount())
+
+		now = now.Add(packageLookupRetryInterval)
+		retried := resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
+		assert.Equal(t, "1.31.8 (nginx-plus-r37.3.0.1)", retried)
+		assert.Equal(t, 3, executer.RunCmdCallCount())
+
+		now = now.Add(packageLookupRetryInterval)
+		_ = resolver.FullVersion(ctx, binaryPath, "1.31.8 (nginx-plus-r37.3.0)")
+		assert.Equal(t, 3, executer.RunCmdCallCount())
 	})
 }
 
