@@ -6,8 +6,11 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,6 +133,61 @@ func TestTypes_isAllowedDir(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			result := isAllowedDir(test.filePath, test.allowedDirs)
 			require.Equal(t, test.allowed, result)
+		})
+	}
+}
+
+func TestTypes_isAllowedDir_Symlinks(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	allowed := filepath.Join(root, "allowed")
+	outside := filepath.Join(root, "outside")
+	mount := filepath.Join(allowed, "mount")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(mount, "..2026_data"), 0o750))
+	require.NoError(t, os.MkdirAll(outside, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.conf"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(mount, "..2026_data", "tls.crt"), nil, 0o600))
+
+	symlinks := map[string]string{
+		filepath.Join(allowed, "file.conf"):     filepath.Join(outside, "secret.conf"),
+		filepath.Join(allowed, "dir"):           outside,
+		filepath.Join(allowed, "dangling.conf"): filepath.Join(outside, "new.conf"),
+		filepath.Join(allowed, "relative.conf"): "../outside/new.conf",
+		filepath.Join(allowed, "dangling_dir"):  filepath.Join(outside, "newdir"),
+		filepath.Join(allowed, "loop.conf"):     filepath.Join(allowed, "loop.conf"),
+		filepath.Join(mount, "..data"):          "..2026_data",
+		filepath.Join(mount, "tls.crt"):         "..data/tls.crt",
+		filepath.Join(root, "linked_allowed"):   allowed,
+		filepath.Join(outside, "into_allowed"):  allowed,
+	}
+	for link, target := range symlinks {
+		require.NoError(t, os.Symlink(target, link))
+	}
+
+	tests := []struct {
+		name       string
+		allowedDir string
+		filePath   string
+		allowed    bool
+	}{
+		{"Test 1: File symlink escaping", allowed, allowed + "/file.conf", false},
+		{"Test 2: File under directory symlink escaping", allowed, allowed + "/dir/secret.conf", false},
+		{"Test 3: New file under directory symlink escaping", allowed, allowed + "/dir/a/new.conf", false},
+		{"Test 4: Dangling symlink escaping", allowed, allowed + "/dangling.conf", false},
+		{"Test 5: Relative dangling symlink escaping", allowed, allowed + "/relative.conf", false},
+		{"Test 6: Symlink loop", allowed, allowed + "/loop.conf", false},
+		{"Test 7: Kubernetes style mount", allowed, mount + "/tls.crt", true},
+		{"Test 8: New file in allowed directory", allowed, allowed + "/a/new.conf", true},
+		{"Test 9: Allowed directory is a symlink", root + "/linked_allowed", root + "/linked_allowed/a.conf", true},
+		{"Test 10: Symlink outside pointing inside", allowed, outside + "/into_allowed/a.conf", false},
+		{"Test 11: New file under dangling directory symlink", allowed, allowed + "/dangling_dir/new.conf", false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.allowed, isAllowedDir(test.filePath, []string{test.allowedDir}))
 		})
 	}
 }
