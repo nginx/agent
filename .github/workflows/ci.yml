@@ -243,12 +243,9 @@ jobs:
       - name: Run Integration Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
-          make integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
+          make integration-test
 
   upgrade-tests:
     name: Upgrade Tests
@@ -298,12 +295,9 @@ jobs:
       - name: Run Upgrade Tests
         run: |
           OS_RELEASE="${{ matrix.container.image }}" OS_VERSION="${{ matrix.container.version }}" \
-          make upgrade-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.image}}-${{matrix.container.version}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.image }}-${{ matrix.container.version }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.image }}-${{ matrix.container.version }}" \
+          make upgrade-test
 
   official-oss-image-integration-tests:
     name: Integration Tests - Official OSS Images
@@ -374,12 +368,9 @@ jobs:
           CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
-          make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.tag }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}" \
+          make official-image-integration-test
 
   official-plus-image-integration-tests:
     name: Integration Tests - Official Plus Images
@@ -455,12 +446,9 @@ jobs:
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT='${{ env.NGINX_PKG_JWT }}' \
-            make official-image-integration-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.tag }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}" \
+          make official-image-integration-test
 
   oss-metrics-tests:
     name: Metrics Integration Tests - Official OSS Images
@@ -531,12 +519,9 @@ jobs:
           CONTAINER_NGINX_IMAGE_REGISTRY="${{ inputs.image_registry || vars.NGINX_OSS_REGISTRY || 'docker-registry.nginx.com' }}" \
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" \
-          make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.tag }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}" \
+          make metrics-test
 
   plus-metrics-tests:
     name: Metrics Integration Tests - Official Plus Images
@@ -610,12 +595,9 @@ jobs:
           TAG="${{ matrix.container.tag }}" \
           OS_RELEASE="${{ matrix.container.release }}" OS_VERSION="${{ matrix.container.tag }}" IMAGE_PATH="${{ matrix.container.path }}" \
           NGINX_LICENSE_JWT="${{ env.NGINX_PKG_JWT }}" \
-            make metrics-test | tee ${{github.workspace}}/test/dashboard/logs/${{github.job}}/${{matrix.container.tag}}/raw_logs.log
-          exit "${PIPESTATUS[0]}"
-
-      - name: Format Results
-        if: always()
-        run: bash ./scripts/dashboard/format_results.sh ${{job.status}} ${{github.job}}/${{matrix.container.tag}} ${{github.workspace}}
+          TEST_REPORT_TITLE="${{ github.job }} (${{ matrix.container.tag }})" \
+          TEST_RESULTS_DIR="${{ github.workspace }}/test/dashboard/logs/${{ github.job }}/${{ matrix.container.tag }}" \
+          make metrics-test
 
   performance-tests:
     name: Performance Tests
