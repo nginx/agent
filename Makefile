@@ -3,6 +3,9 @@ GO_VERSION ?= $(shell cat go.mod | grep toolchain | sed 's/toolchain //; s/go//'
 GOCMD	= go
 GOBUILD	= $(GOCMD) build
 GOTEST	= $(GOCMD) test
+GO_TEST_FLAGS ?= -json
+TEST_REPORT_TITLE ?= Integration Tests
+TEST_RESULTS_DIR ?=
 GOTOOL	= $(GOCMD) tool
 GORUN	= $(GOCMD) run
 GOINST  = $(GOCMD) install
@@ -82,7 +85,8 @@ DATE    		= $(shell date +%F_%H-%M-%S)
 LDFLAGS 		= "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 DEBUG_LDFLAGS 	= "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)"
 
-OSS_PACKAGES_REPO 	:= "packages.nginx.org"
+OSS_PACKAGES_REPO 	?= packages.nginx.org
+PLUS_PACKAGES_REPO 	?= pkgs.nginx.com
 PACKAGE_PREFIX 		:= nginx-agent
 PACKAGE_NAME 		:= $(PACKAGE_PREFIX)-$(shell echo $(VERSION) | tr -d 'v')-SNAPSHOT-$(COMMIT)
 
@@ -189,41 +193,41 @@ build-mock-management-otel-collector:
 	mkdir -p $(BUILD_DIR)/mock-management-otel-collector
 	@CGO_ENABLED=0 GOARCH=$(OSARCH) GOOS=linux $(GOBUILD) -o $(BUILD_DIR)/mock-management-otel-collector/collector test/mock/collector/mock-collector/main.go
 
-integration-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc 
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) BUILD_TARGET="install-agent-local" CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) DOCKERFILE_PATH=$(DOCKERFILE_PATH) IMAGE_PATH=$(IMAGE_PATH) TAG=${IMAGE_TAG} \
-	OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) \
-	go test -v -parallel 2 ./test/integration/installuninstall ./test/integration/nginxless
-	
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) BUILD_TARGET="install-agent-local" CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) DOCKERFILE_PATH=$(DOCKERFILE_PATH) IMAGE_PATH=$(IMAGE_PATH) TAG=${IMAGE_TAG} \
-	OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) \
-	go test -v -timeout 20m ./test/integration/managementplane
-	
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) BUILD_TARGET="install-agent-local" CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) DOCKERFILE_PATH=$(DOCKERFILE_PATH) IMAGE_PATH=$(IMAGE_PATH) TAG=${IMAGE_TAG} \
-	OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) \
-	go test -v ./test/integration/auxiliarycommandserver
-	
+integration-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
+	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" BUILD_TARGET="install-agent-local" \
+	CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" \
+	PACKAGE_NAME="$(PACKAGE_NAME)" BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(DOCKERFILE_PATH)" \
+	IMAGE_PATH="$(IMAGE_PATH)" TAG="$(IMAGE_TAG)" OS_VERSION="$(OS_VERSION)" OS_RELEASE="$(OS_RELEASE)" \
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '{ \
+		$(GOTEST) $(GO_TEST_FLAGS) -parallel 2 ./test/integration/installuninstall ./test/integration/nginxless && \
+		$(GOTEST) $(GO_TEST_FLAGS) -timeout 20m ./test/integration/managementplane && \
+		$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/auxiliarycommandserver; \
+	} 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
+
 upgrade-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) BUILD_TARGET="install-agent-repo" CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) \
-	DOCKERFILE_PATH=$(DOCKERFILE_PATH) IMAGE_PATH=$(IMAGE_PATH) TAG=${IMAGE_TAG} OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) \
-	go test -v ./test/integration/upgrade
-	
+	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" BUILD_TARGET="install-agent-repo" \
+	CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" \
+	PACKAGE_NAME="$(PACKAGE_NAME)" BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(DOCKERFILE_PATH)" \
+	IMAGE_PATH="$(IMAGE_PATH)" TAG="$(IMAGE_TAG)" OS_VERSION="$(OS_VERSION)" OS_RELEASE="$(OS_RELEASE)" \
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/upgrade 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
+
 official-image-integration-test: $(SELECTED_PACKAGE) build-mock-management-plane-grpc
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} BUILD_TARGET="install" \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) TAG=${TAG} PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) DOCKERFILE_PATH=$(OFFICIAL_IMAGE_DOCKERFILE_PATH) \
-	OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) IMAGE_PATH=$(IMAGE_PATH) \
-	NGINX_LICENSE_JWT=$(NGINX_LICENSE_JWT) \
-	go test -v -timeout 20m ./test/integration/managementplane ./test/integration/auxiliarycommandserver
-	
+	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" \
+	BUILD_TARGET="install" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" TAG="$(TAG)" PACKAGE_NAME="$(PACKAGE_NAME)" \
+	BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(OFFICIAL_IMAGE_DOCKERFILE_PATH)" OS_VERSION="$(OS_VERSION)" \
+	OS_RELEASE="$(OS_RELEASE)" IMAGE_PATH="$(IMAGE_PATH)" NGINX_LICENSE_JWT="$(NGINX_LICENSE_JWT)" \
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) -timeout 20m ./test/integration/managementplane ./test/integration/auxiliarycommandserver 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
+
 metrics-test: $(SELECTED_PACKAGE) build-mock-management-otel-collector
-	TEST_ENV="Container" CONTAINER_OS_TYPE=$(CONTAINER_OS_TYPE) CONTAINER_NGINX_IMAGE_REGISTRY=${CONTAINER_NGINX_IMAGE_REGISTRY} BUILD_TARGET="install" \
-	PACKAGES_REPO=$(OSS_PACKAGES_REPO) TAG=${TAG} PACKAGE_NAME=$(PACKAGE_NAME) BASE_IMAGE=$(BASE_IMAGE) DOCKERFILE_PATH=$(OFFICIAL_IMAGE_DOCKERFILE_PATH) \
-	OS_VERSION=$(OS_VERSION) OS_RELEASE=$(OS_RELEASE) IMAGE_PATH=$(IMAGE_PATH) \
-	NGINX_LICENSE_JWT=$(NGINX_LICENSE_JWT) \
-	go test -v ./test/integration/metrics
+	@TEST_ENV="Container" CONTAINER_OS_TYPE="$(CONTAINER_OS_TYPE)" CONTAINER_NGINX_IMAGE_REGISTRY="$(CONTAINER_NGINX_IMAGE_REGISTRY)" \
+	BUILD_TARGET="install" PACKAGES_REPO="$(OSS_PACKAGES_REPO)" TAG="$(TAG)" PACKAGE_NAME="$(PACKAGE_NAME)" \
+	BASE_IMAGE="$(BASE_IMAGE)" DOCKERFILE_PATH="$(OFFICIAL_IMAGE_DOCKERFILE_PATH)" OS_VERSION="$(OS_VERSION)" \
+	OS_RELEASE="$(OS_RELEASE)" IMAGE_PATH="$(IMAGE_PATH)" NGINX_LICENSE_JWT="$(NGINX_LICENSE_JWT)" \
+	TEST_RESULTS_DIR="$(TEST_RESULTS_DIR)" \
+	bash -eo pipefail -c '$(GOTEST) $(GO_TEST_FLAGS) ./test/integration/metrics 2>&1 | $(GORUN) ./test/report -title "$(TEST_REPORT_TITLE)" -results-dir "$(TEST_RESULTS_DIR)"'
 
 performance-test:
 	mkdir -p $(TEST_BUILD_DIR)
@@ -268,6 +272,7 @@ build-test-nginx-plus-and-nap-image:
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
@@ -280,6 +285,7 @@ build-test-plus-image:
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/entrypoint.sh
 
@@ -314,6 +320,7 @@ build-rootless-plus-image: local-deb-package
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
 		--build-arg PACKAGE_NAME=$(PACKAGE_NAME) \
 		--build-arg PACKAGES_REPO=$(OSS_PACKAGES_REPO) \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
 		--build-arg ENTRY_POINT=./test/docker/rootless-entrypoint.sh
 	
@@ -382,6 +389,7 @@ load-test-image: ## Build performance load testing image
 		--no-cache -f ./test/docker/load/Dockerfile \
 		--secret id=nginx-crt,src=$(CERTS_DIR)/nginx-repo.crt \
 		--secret id=nginx-key,src=$(CERTS_DIR)/nginx-repo.key \
+		--build-arg PLUS_PACKAGES_REPO=$(PLUS_PACKAGES_REPO) \
 		--build-arg OSARCH=$(OSARCH) \
 		--build-arg GO_VERSION=$(GO_VERSION)
 
