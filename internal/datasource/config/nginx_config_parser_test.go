@@ -14,7 +14,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -673,6 +675,49 @@ func TestNginxConfigParser_Parse(t *testing.T) {
 			assert.Equal(t, test.expectedConfigContext.StubStatus, result.StubStatus)
 			assert.Equal(t, test.expectedConfigContext.InstanceID, result.InstanceID)
 			assert.Len(t, result.Files, len(test.expectedConfigContext.Files))
+		})
+	}
+}
+
+func TestNginxConfigParser_Parse_IncludesOutsideAllowedDirectories(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+
+	invalid := filepath.Join(outside, "invalid.conf")
+	require.NoError(t, os.WriteFile(invalid, []byte("server {"), 0o600))
+	missing := filepath.Join(outside, "missing.conf")
+
+	tests := []struct {
+		name     string
+		include  string
+		excluded string
+	}{
+		{name: "Test 1: Literal include with invalid syntax", include: invalid, excluded: invalid},
+		{name: "Test 2: Glob include with invalid syntax", include: outside + "/*.conf", excluded: invalid},
+		{name: "Test 3: Literal include that cannot be opened", include: missing, excluded: missing},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			configPath := filepath.Join(dir, "nginx.conf")
+			require.NoError(t, os.WriteFile(configPath, []byte("include "+test.include+";"), 0o600))
+
+			agentConfig := types.AgentConfig()
+			agentConfig.AllowedDirectories = []string{dir}
+
+			logBuf := &bytes.Buffer{}
+			stub.StubLoggerWith(logBuf)
+
+			instance := protos.NginxOssInstance([]string{})
+			instance.InstanceRuntime.ConfigPath = configPath
+
+			result, err := NewNginxConfigParser(agentConfig).Parse(context.Background(), instance)
+			require.NoError(t, err)
+			require.Len(t, result.Files, 1)
+			assert.Equal(t, configPath, result.Files[0].GetFileMeta().GetName())
+
+			assert.Equal(t, 1, strings.Count(logBuf.String(), "outside allowed_directories"))
+			assert.Contains(t, logBuf.String(), test.excluded)
 		})
 	}
 }

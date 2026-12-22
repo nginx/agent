@@ -177,6 +177,7 @@ func (ncp *NginxConfigParser) Parse(ctx context.Context, instance *mpi.Instance)
 				Lexers: []crossplane.RegisterLexer{lua.RegisterLexer()},
 			},
 			Glob: globFunction,
+			Open: ncp.openAllowedFile,
 		},
 	)
 	if err != nil {
@@ -226,6 +227,14 @@ func (ncp *NginxConfigParser) FindPlusAPI(
 	}
 }
 
+func (ncp *NginxConfigParser) openAllowedFile(path string) (io.ReadCloser, error) {
+	if !ncp.agentConfig.IsDirectoryAllowed(path) {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
+
+	return os.Open(path)
+}
+
 //nolint:gocognit,gocyclo,revive,cyclop //  cognitive complexity is 51, cyclomatic complexity is 24
 func (ncp *NginxConfigParser) createNginxConfigContext(
 	ctx context.Context,
@@ -258,8 +267,8 @@ func (ncp *NginxConfigParser) createNginxConfigContext(
 	for _, conf := range payload.Config {
 		slog.DebugContext(ctx, "Traversing NGINX config file", "config", conf)
 		if !ncp.agentConfig.IsDirectoryAllowed(conf.File) {
-			slog.WarnContext(ctx, "File included in NGINX config is outside of allowed directories, "+
-				"excluding from config",
+			slog.WarnContext(ctx, "Included NGINX file is outside allowed_directories; "+
+				"skipping agent tracking and management",
 				"file", conf.File)
 
 			continue

@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +26,8 @@ type ServerType string
 const (
 	Grpc ServerType = "grpc"
 )
+
+const maxSymlinkDepth = 40
 
 var serverTypes = map[string]ServerType{
 	"grpc": Grpc,
@@ -516,7 +520,63 @@ func (c *Config) IsCommandServerProxyConfigured() bool {
 // isAllowedDir checks if the given path is in the list of allowed directories.
 // It recursively checks the parent directories of the path, until it finds a match or reaches the root directory.
 func isAllowedDir(path string, allowedDirs []string) bool {
-	return checkDirIsAllowed(filepath.Clean(path), allowedDirs)
+	return checkDirIsAllowed(filepath.Clean(path), allowedDirs) && isAllowedSymlinkTarget(path, allowedDirs)
+}
+
+func isAllowedSymlinkTarget(path string, allowedDirs []string) bool {
+	if !filepath.IsAbs(path) {
+		return true
+	}
+
+	target, err := resolveSymlinks(path, 0)
+	if err != nil {
+		return false
+	}
+
+	resolvedDirs := make([]string, 0, len(allowedDirs))
+	for _, dir := range allowedDirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+
+		if resolvedDir, resolveErr := resolveSymlinks(dir, 0); resolveErr == nil {
+			resolvedDirs = append(resolvedDirs, resolvedDir)
+		}
+	}
+
+	return checkDirIsAllowed(target, resolvedDirs)
+}
+
+func resolveSymlinks(path string, depth int) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+
+	if depth > maxSymlinkDepth {
+		return "", fmt.Errorf("too many levels of symbolic links: %s", path)
+	}
+
+	dir, file := filepath.Split(strings.TrimRight(path, "/"))
+
+	if target, linkErr := os.Readlink(filepath.Clean(path)); linkErr == nil {
+		if !filepath.IsAbs(target) {
+			target = dir + target
+		}
+
+		return resolveSymlinks(target, depth+1)
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
+		return "", err
+	}
+
+	resolvedDir, err := resolveSymlinks(dir, depth)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(resolvedDir, file), nil
 }
 
 func checkDirIsAllowed(path string, allowedDirs []string) bool {
