@@ -51,10 +51,10 @@ RUN --mount=type=secret,id=nginx-crt,dst=/nginx-repo.crt \
     && cat /nginx-repo.crt >> /etc/ssl/nginx/nginx-repo.crt \
     && cat /nginx-repo.key >> /etc/ssl/nginx/nginx-repo.key \
     && apt-get update \
-    && apt-get install $nginxPackages -y 
-    
-RUN if [ -z "$NGINX_AGENT_VERSION" ]; then apt-get install -y nginx-agent; else apt-get install -y nginx-agent=${NGINX_AGENT_VERSION}; fi
-RUN rm /etc/ssl/nginx/nginx-repo.crt /etc/ssl/nginx/nginx-repo.key
+    && apt-get install $nginxPackages -y \
+    && if [ -z "$NGINX_AGENT_VERSION" ]; then apt-get install -y nginx-agent; else apt-get install -y nginx-agent=${NGINX_AGENT_VERSION}; fi \
+    # Remove the NGINX Plus repo certificate and key in the same layer they were written to
+    && rm /etc/ssl/nginx/nginx-repo.crt /etc/ssl/nginx/nginx-repo.key
 
 # run the nginx and agent
 FROM install as runtime

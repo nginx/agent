@@ -25,12 +25,12 @@ RUN --mount=type=secret,id=nginx-crt,dst=/nginx-repo.crt \
         nginx-plus \
        " \
     &&  zypper addrepo -G -c "https://$PACKAGES_REPO/plus/sles/15?ssl_clientcert=/etc/ssl/nginx/nginx-repo-bundle.crt&ssl_verify=peer" nginx-plus \
-    &&  zypper addrepo -G -c "https://$PACKAGES_REPO/nginx-agent/sles/15?ssl_clientcert=/etc/ssl/nginx/nginx-repo-bundle.crt&ssl_verify=peer" nginx-agent; \
+    &&  zypper addrepo -G -c "https://$PACKAGES_REPO/nginx-agent/sles/15?ssl_clientcert=/etc/ssl/nginx/nginx-repo-bundle.crt&ssl_verify=peer" nginx-agent \
     && zypper refresh \
-    && zypper install -y $nginxPackages 
-
-RUN if [ -z "$NGINX_AGENT_VERSION" ]; then zypper install -y nginx-agent; else zypper install -y nginx-agent=${NGINX_AGENT_VERSION}; fi
-RUN rm -rf /etc/ssl/nginx/nginx-repo-bundle.crt /etc/ssl/nginx
+    && zypper install -y $nginxPackages \
+    && if [ -z "$NGINX_AGENT_VERSION" ]; then zypper install -y nginx-agent; else zypper install -y nginx-agent=${NGINX_AGENT_VERSION}; fi \
+    # Remove the NGINX Plus repo certificate, key and bundle in the same layer they were written to
+    && rm -rf /etc/ssl/nginx/nginx-repo-bundle.crt /etc/ssl/nginx
 
 FROM install as runtime
 

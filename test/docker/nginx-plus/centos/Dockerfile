@@ -44,11 +44,10 @@ gpgkey=https://nginx.org/keys/nginx_signing.key">> /etc/yum.repos.d/nginx-agent.
     && nginxPackages=" \
         nginx-plus \
        " \
-    && yum install -y $nginxPackages 
-
-RUN if [ -z "$NGINX_AGENT_VERSION" ]; then yum install -y nginx-agent; else yum install -y nginx-agent-${NGINX_AGENT_VERSION}; fi
-
-RUN yum clean all \
+    && yum install -y $nginxPackages \
+    && if [ -z "$NGINX_AGENT_VERSION" ]; then yum install -y nginx-agent; else yum install -y nginx-agent-${NGINX_AGENT_VERSION}; fi \
+    # Remove the NGINX Plus repo certificate and key in the same layer they were written to
+    && yum clean all \
     && rm -rf /var/cache/yum /etc/yum.repos.d/* /etc/ssl/nginx
 
 FROM install as runtime

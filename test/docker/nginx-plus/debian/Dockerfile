@@ -52,11 +52,10 @@ RUN --mount=type=secret,id=nginx-crt,dst=/nginx-repo.crt \
     && apt-get install --no-install-recommends --no-install-suggests -y \
                         $nginxPackages \
                         curl \
-                        gettext-base 
-
-RUN if [ -z "$NGINX_AGENT_VERSION" ]; then apt-get install -y nginx-agent; else apt-get install -y nginx-agent=${NGINX_AGENT_VERSION}; fi
-
-RUN apt-get autoremove --purge -y \
+                        gettext-base \
+    && if [ -z "$NGINX_AGENT_VERSION" ]; then apt-get install -y nginx-agent; else apt-get install -y nginx-agent=${NGINX_AGENT_VERSION}; fi \
+# Remove the NGINX Plus repo certificate and key in the same layer they were written to
+    && apt-get autoremove --purge -y \
         gnupg \
         lsb-release \
     && rm -rf /root/.gnupg \

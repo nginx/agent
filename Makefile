@@ -311,6 +311,9 @@ image: ## Build agent container image for NGINX Plus, need nginx-repo.crt and ng
 		--build-arg OS_VERSION=${OS_VERSION} \
 		--build-arg NGINX_AGENT_VERSION=${NGINX_AGENT_VERSION}
 
+image-secrets-check: ## Check that no layer of the image built by 'make image' contains the NGINX Plus repo certificate or key
+	./test/docker/check-image-secrets.sh ${IMAGE_TAG} $(CONTAINER_CLITOOL)
+
 oss-image: ## Build agent container image for NGINX OSS
 	@echo Building image with $(CONTAINER_CLITOOL); \
 	$(CONTAINER_BUILDENV) $(CONTAINER_CLITOOL) build -t ${IMAGE_TAG} . \
