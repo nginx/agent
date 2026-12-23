@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const (
@@ -236,7 +237,8 @@ func createUninstallCommand(osReleaseContent string) []string {
 }
 
 func checkAgentVersion(ctx context.Context, container testcontainers.Container) (string, error) {
-	exitCode, cmdOut, err := container.Exec(ctx, []string{"nginx-agent", "--version"})
+	// Multiplexed strips the Docker stream header, whose length byte would otherwise prefix the output.
+	exitCode, cmdOut, err := container.Exec(ctx, []string{"nginx-agent", "--version"}, tcexec.Multiplexed())
 	if err != nil {
 		return "", fmt.Errorf("failed to check agent version: %v", err)
 	}
@@ -245,7 +247,7 @@ func checkAgentVersion(ctx context.Context, container testcontainers.Container) 
 		return "", fmt.Errorf("expected error code of 0 from cmd got: %v\n %s", exitCode, stdoutStderr)
 	}
 
-	return strings.Trim(string(stdoutStderr), "%\x00\x01\n"), nil
+	return strings.TrimSpace(string(stdoutStderr)), nil
 }
 
 func nginxIsRunning(ctx context.Context, container testcontainers.Container) bool {
