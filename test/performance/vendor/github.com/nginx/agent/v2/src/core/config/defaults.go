@@ -14,6 +14,7 @@ import (
 
 	agent_config "github.com/nginx/agent/sdk/v2/agent/config"
 	"github.com/nginx/agent/sdk/v2/client"
+	"github.com/nginx/agent/sdk/v2/tlsutil"
 
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
@@ -69,7 +70,8 @@ var (
 			API: &NginxAPI{
 				URL: "",
 				TLS: TLSConfig{
-					Ca: "",
+					Ca:         "",
+					MinVersion: tlsutil.MinVersion12,
 				},
 			},
 		},
@@ -79,6 +81,7 @@ var (
 		TLS: TLSConfig{
 			Enable:     false,
 			SkipVerify: false,
+			MinVersion: tlsutil.MinVersion12,
 		},
 		Dataplane: Dataplane{
 			Status: Status{
@@ -166,11 +169,13 @@ const (
 	// viper keys used in config
 	TlsKey = "tls"
 
-	TlsEnable     = TlsKey + agent_config.KeyDelimiter + "enable"
-	TlsCert       = TlsKey + agent_config.KeyDelimiter + "cert"
-	TlsPrivateKey = TlsKey + agent_config.KeyDelimiter + "key"
-	TlsCa         = TlsKey + agent_config.KeyDelimiter + "ca"
-	TlsSkipVerify = TlsKey + agent_config.KeyDelimiter + "skip_verify"
+	TlsEnable           = TlsKey + agent_config.KeyDelimiter + "enable"
+	TlsCert             = TlsKey + agent_config.KeyDelimiter + "cert"
+	TlsPrivateKey       = TlsKey + agent_config.KeyDelimiter + "key"
+	TlsCa               = TlsKey + agent_config.KeyDelimiter + "ca"
+	TlsSkipVerify       = TlsKey + agent_config.KeyDelimiter + "skip_verify"
+	TlsMinVersion       = TlsKey + agent_config.KeyDelimiter + "min_version"
+	TlsCurvePreferences = TlsKey + agent_config.KeyDelimiter + "curve_preferences"
 
 	// viper keys used in config
 	NginxKey = "nginx"
@@ -182,6 +187,8 @@ const (
 	NginxConfigReloadMonitoringPeriod = NginxKey + agent_config.KeyDelimiter + "config_reload_monitoring_period"
 	NginxTreatWarningsAsErrors        = NginxKey + agent_config.KeyDelimiter + "treat_warnings_as_errors"
 	NginxApiTlsCa                     = NginxKey + agent_config.KeyDelimiter + "api_tls_ca"
+	NginxApiTlsMinVersion             = NginxKey + agent_config.KeyDelimiter + "api_tls_min_version"
+	NginxApiTlsCurvePreferences       = NginxKey + agent_config.KeyDelimiter + "api_tls_curve_preferences"
 	NginxApiURLKey                    = NginxKey + agent_config.KeyDelimiter + "api_url"
 
 	// viper keys used in config
@@ -339,6 +346,15 @@ var (
 			Usage:        "The NGINX Plus CA certificate file location needed to call the NGINX Plus API if SSL is enabled.",
 			DefaultValue: Defaults.Nginx.API.TLS.Ca,
 		},
+		&StringFlag{
+			Name:         NginxApiTlsMinVersion,
+			Usage:        "The minimum TLS version used to call the NGINX Plus API: \"1.2\" or \"1.3\".",
+			DefaultValue: Defaults.Nginx.API.TLS.MinVersion,
+		},
+		&StringSliceFlag{
+			Name:  NginxApiTlsCurvePreferences,
+			Usage: "A comma-separated list of TLS key exchange groups allowed when calling the NGINX Plus API, e.g. X25519MLKEM768. Empty uses the Go defaults. The order is ignored.",
+		},
 		// Metrics
 		&DurationFlag{
 			Name:         MetricsCollectionInterval,
@@ -382,6 +398,15 @@ var (
 			Name:         TlsSkipVerify,
 			Usage:        "Only intended for demonstration, sets InsecureSkipVerify for gRPC TLS credentials",
 			DefaultValue: Defaults.TLS.SkipVerify,
+		},
+		&StringFlag{
+			Name:         TlsMinVersion,
+			Usage:        "The minimum TLS version used for gRPC connections to the management plane: \"1.2\" or \"1.3\".",
+			DefaultValue: Defaults.TLS.MinVersion,
+		},
+		&StringSliceFlag{
+			Name:  TlsCurvePreferences,
+			Usage: "A comma-separated list of TLS key exchange groups allowed for gRPC connections to the management plane, e.g. X25519MLKEM768. Empty uses the Go defaults. The order is ignored.",
 		},
 		// Dataplane
 		&DurationFlag{

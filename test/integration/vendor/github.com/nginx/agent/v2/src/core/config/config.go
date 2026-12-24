@@ -10,6 +10,7 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	agent_config "github.com/nginx/agent/sdk/v2/agent/config"
+	"github.com/nginx/agent/sdk/v2/tlsutil"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -240,6 +242,10 @@ func GetConfig(clientId string) (*Config, error) {
 	}
 	config.Server.Target = fmt.Sprintf("%s:%d", config.Server.Host, config.Server.GrpcPort)
 
+	if err := validateTLSOptions(config); err != nil {
+		return nil, err
+	}
+
 	log.Tracef("Agent config, %v", config)
 	return config, nil
 }
@@ -356,7 +362,11 @@ func getNginx() Nginx {
 		TreatWarningsAsErrors:        Viper.GetBool(NginxTreatWarningsAsErrors),
 		API: &NginxAPI{
 			URL: Viper.GetString(NginxApiURLKey),
-			TLS: TLSConfig{Ca: Viper.GetString(NginxApiTlsCa)},
+			TLS: TLSConfig{
+				Ca:               Viper.GetString(NginxApiTlsCa),
+				MinVersion:       Viper.GetString(NginxApiTlsMinVersion),
+				CurvePreferences: Viper.GetStringSlice(NginxApiTlsCurvePreferences),
+			},
 		},
 	}
 }
@@ -403,11 +413,46 @@ func getAgentAPI() AgentAPI {
 
 func getTLS() TLSConfig {
 	return TLSConfig{
-		Enable:     Viper.GetBool(TlsEnable),
-		Cert:       Viper.GetString(TlsCert),
-		Key:        Viper.GetString(TlsPrivateKey),
-		Ca:         Viper.GetString(TlsCa),
-		SkipVerify: Viper.GetBool(TlsSkipVerify),
+		Enable:           Viper.GetBool(TlsEnable),
+		Cert:             Viper.GetString(TlsCert),
+		Key:              Viper.GetString(TlsPrivateKey),
+		Ca:               Viper.GetString(TlsCa),
+		SkipVerify:       Viper.GetBool(TlsSkipVerify),
+		MinVersion:       Viper.GetString(TlsMinVersion),
+		CurvePreferences: Viper.GetStringSlice(TlsCurvePreferences),
+	}
+}
+
+// TLSOptions parses MinVersion and CurvePreferences into tlsutil.Options.
+func (t TLSConfig) TLSOptions() (tlsutil.Options, error) {
+	return tlsutil.NewOptions(t.MinVersion, t.CurvePreferences)
+}
+
+func validateTLSOptions(config *Config) error {
+	tlsOptions, err := config.TLS.TLSOptions()
+	if err != nil {
+		return fmt.Errorf("invalid %s settings: %w", TlsKey, err)
+	}
+	warnTLSOptions(TlsKey, tlsOptions)
+	if !config.TLS.Enable && (tlsOptions.MinVersion == tls.VersionTLS13 || len(tlsOptions.CurvePreferences) > 0) {
+		log.Warnf("%s or %s is set but %s is false; the settings have no effect", TlsMinVersion, TlsCurvePreferences, TlsEnable)
+	}
+
+	if config.Nginx.API != nil {
+		apiTLSOptions, err := config.Nginx.API.TLS.TLSOptions()
+		if err != nil {
+			return fmt.Errorf("invalid nginx API TLS settings: %w", err)
+		}
+		warnTLSOptions("nginx API TLS", apiTLSOptions)
+	}
+
+	return nil
+}
+
+func warnTLSOptions(name string, tlsOptions tlsutil.Options) {
+	if tlsOptions.IsPostQuantumOnly() && tlsOptions.MinVersion != tls.VersionTLS13 {
+		log.Warnf("%s curve_preferences only allows post-quantum groups, which require TLS 1.3; "+
+			"connections to TLS 1.2 servers will fail. Set min_version to \"1.3\" to make this explicit", name)
 	}
 }
 

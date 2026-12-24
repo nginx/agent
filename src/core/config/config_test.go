@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -656,6 +657,121 @@ tags:
 			assert.Equal(t, tt.want, string(got))
 			assert.Equal(t, tt.wantFeaturesAreSet, featuresAreSet)
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestGetConfigTLSOptions(t *testing.T) {
+	curDir, err := os.Getwd()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name              string
+		configFile        string
+		env               map[string]string
+		wantTLS           TLSConfig
+		wantNginxAPITLS   TLSConfig
+		wantErrorContains string
+	}{
+		{
+			name:            "defaults",
+			wantTLS:         TLSConfig{MinVersion: "1.2", CurvePreferences: []string{}},
+			wantNginxAPITLS: TLSConfig{MinVersion: "1.2", CurvePreferences: []string{}},
+		},
+		{
+			name: "config file",
+			configFile: `tls:
+  enable: true
+  min_version: "1.3"
+  curve_preferences: [X25519MLKEM768, SecP384r1MLKEM1024]
+nginx:
+  api:
+    tls:
+      ca: /etc/ssl/ca.pem
+      min_version: "1.3"
+      curve_preferences:
+        - X25519MLKEM768
+`,
+			wantTLS: TLSConfig{
+				Enable:           true,
+				MinVersion:       "1.3",
+				CurvePreferences: []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+			},
+			wantNginxAPITLS: TLSConfig{
+				Ca:               "/etc/ssl/ca.pem",
+				MinVersion:       "1.3",
+				CurvePreferences: []string{"X25519MLKEM768"},
+			},
+		},
+		{
+			name: "environment variables",
+			env: map[string]string{
+				TlsMinVersion:               "1.3",
+				TlsCurvePreferences:         "X25519MLKEM768 SecP384r1MLKEM1024",
+				NginxApiTlsMinVersion:       "1.3",
+				NginxApiTlsCurvePreferences: "X25519MLKEM768",
+			},
+			wantTLS: TLSConfig{
+				MinVersion:       "1.3",
+				CurvePreferences: []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+			},
+			wantNginxAPITLS: TLSConfig{
+				MinVersion:       "1.3",
+				CurvePreferences: []string{"X25519MLKEM768"},
+			},
+		},
+		{
+			name:              "invalid min version",
+			env:               map[string]string{TlsMinVersion: "1.1"},
+			wantErrorContains: `invalid tls settings: invalid TLS min_version "1.1"`,
+		},
+		{
+			name:              "invalid curve",
+			env:               map[string]string{TlsCurvePreferences: "Kyber768"},
+			wantErrorContains: `invalid tls settings: invalid TLS curve_preferences value "Kyber768"`,
+		},
+		{
+			name:              "invalid nginx API min version",
+			env:               map[string]string{NginxApiTlsMinVersion: "1.0"},
+			wantErrorContains: `invalid nginx API TLS settings: invalid TLS min_version "1.0"`,
+		},
+		{
+			name:              "invalid nginx API curve",
+			env:               map[string]string{NginxApiTlsCurvePreferences: "P256"},
+			wantErrorContains: `invalid nginx API TLS settings: invalid TLS curve_preferences value "P256"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			configFile := filepath.Join(curDir, tempCfgFile)
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.configFile), 0o600))
+			defer func() { require.NoError(t, os.Remove(configFile)) }()
+
+			dynamicConfigFile := filepath.Join(curDir, tempDynamicCfgFile)
+			require.NoError(t, os.WriteFile(dynamicConfigFile, []byte{}, 0o600))
+			defer func() { require.NoError(t, os.Remove(dynamicConfigFile)) }()
+
+			cleanEnv(t, tempCfgFile, dynamicConfigFile, false)
+			for key, value := range tc.env {
+				setEnvVariable(t, EnvPrefix, key, value)
+			}
+			RegisterFlags()
+
+			config, err := GetConfig("1234")
+			if tc.wantErrorContains != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrorContains)
+				return
+			}
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantTLS.Enable, config.TLS.Enable)
+			assert.Equal(t, tc.wantTLS.MinVersion, config.TLS.MinVersion)
+			assert.ElementsMatch(t, tc.wantTLS.CurvePreferences, config.TLS.CurvePreferences)
+			assert.Equal(t, tc.wantNginxAPITLS.Ca, config.Nginx.API.TLS.Ca)
+			assert.Equal(t, tc.wantNginxAPITLS.MinVersion, config.Nginx.API.TLS.MinVersion)
+			assert.ElementsMatch(t, tc.wantNginxAPITLS.CurvePreferences, config.Nginx.API.TLS.CurvePreferences)
 		})
 	}
 }

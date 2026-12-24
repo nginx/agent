@@ -20,6 +20,7 @@ import (
 	"github.com/nginx/agent/v2/src/core/config"
 
 	"github.com/nginx/agent/sdk/v2/proto"
+	"github.com/nginx/agent/sdk/v2/tlsutil"
 	"github.com/nginx/agent/v2/src/core/metrics"
 
 	plusclient "github.com/nginx/nginx-plus-go-client/v3/client"
@@ -85,25 +86,10 @@ type ExtendedStats struct {
 func NewNginxPlus(baseDimensions *metrics.CommonDim, nginxNamespace, plusNamespace, plusAPI string, clientVersion int, conf *config.Config) *NginxPlus {
 	log.Debug("Creating NGINX Plus metrics source")
 
-	client := http.DefaultClient
-
-	if conf.Nginx.API != nil && conf.Nginx.API.TLS.Ca != "" && conf.IsFileAllowed(conf.Nginx.API.TLS.Ca) {
-		data, err := os.ReadFile(conf.Nginx.API.TLS.Ca)
-		if err != nil {
-			log.Errorf("Unable to collect NGINX Plus metrics. Failed to read NGINX CA certificate file: %v", err)
-			return nil
-		}
-
-		caCertPool := x509.NewCertPool()
-		caCertPool.AppendCertsFromPEM(data)
-
-		client = &http.Client{
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{
-					RootCAs: caCertPool,
-				},
-			},
-		}
+	client, err := newNginxPlusHTTPClient(conf)
+	if err != nil {
+		log.Errorf("Unable to collect NGINX Plus metrics. %v", err)
+		return nil
 	}
 
 	return &NginxPlus{
@@ -115,6 +101,49 @@ func NewNginxPlus(baseDimensions *metrics.CommonDim, nginxNamespace, plusNamespa
 		logger:         NewMetricSourceLogger(),
 		client:         client,
 	}
+}
+
+// newNginxPlusHTTPClient returns a dedicated HTTP client for the NGINX Plus API
+// with the nginx API TLS settings applied. http.DefaultClient is never used or
+// modified because it is shared by the whole process.
+func newNginxPlusHTTPClient(conf *config.Config) (*http.Client, error) {
+	var tlsOptions tlsutil.Options
+	if conf.Nginx.API != nil {
+		var err error
+		tlsOptions, err = conf.Nginx.API.TLS.TLSOptions()
+		if err != nil {
+			return nil, fmt.Errorf("invalid NGINX API TLS settings: %w", err)
+		}
+	}
+
+	if conf.Nginx.API != nil && conf.Nginx.API.TLS.Ca != "" && conf.IsFileAllowed(conf.Nginx.API.TLS.Ca) {
+		data, err := os.ReadFile(conf.Nginx.API.TLS.Ca)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read NGINX CA certificate file: %w", err)
+		}
+
+		caCertPool := x509.NewCertPool()
+		caCertPool.AppendCertsFromPEM(data)
+
+		tlsConfig := &tls.Config{
+			RootCAs: caCertPool,
+		}
+		tlsOptions.Apply(tlsConfig)
+
+		return &http.Client{
+			Transport: &http.Transport{
+				TLSClientConfig: tlsConfig,
+			},
+		}, nil
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	tlsOptions.Apply(transport.TLSClientConfig)
+
+	return &http.Client{Transport: transport}, nil
 }
 
 func (c *NginxPlus) Collect(ctx context.Context, m chan<- *metrics.StatsEntityWrapper) {
