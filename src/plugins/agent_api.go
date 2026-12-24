@@ -32,7 +32,6 @@ import (
 	prometheus_metrics "github.com/nginx/agent/v2/src/extensions/prometheus-metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/rs/cors"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -281,10 +280,9 @@ func (a *AgentAPI) createHttpServer() {
 	mux.Handle("/nginx/", a.nginxHandler)
 	mux.Handle("/", a.rootHandler)
 
-	handler := cors.New(cors.Options{AllowedMethods: []string{"OPTIONS", "GET", "PUT"}}).Handler(mux)
 	a.server = http.Server{
 		Addr:    fmt.Sprintf("%s:%d", a.config.AgentAPI.Host, a.config.AgentAPI.Port),
-		Handler: handler,
+		Handler: newAPIHandler(a.config.AgentAPI, mux),
 	}
 
 	if a.config.AgentAPI.Cert != "" && a.config.AgentAPI.Key != "" && a.config.AgentAPI.Port != 0 {

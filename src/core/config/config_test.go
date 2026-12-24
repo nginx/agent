@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -656,6 +657,95 @@ tags:
 			assert.Equal(t, tt.want, string(got))
 			assert.Equal(t, tt.wantFeaturesAreSet, featuresAreSet)
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestGetConfigAgentAPIAllowLists(t *testing.T) {
+	curDir, err := os.Getwd()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name               string
+		configFile         string
+		env                map[string]string
+		wantAllowedOrigins []string
+		wantAllowedHosts   []string
+		wantErrorContains  string
+	}{
+		{
+			name:               "defaults",
+			wantAllowedOrigins: []string{},
+			wantAllowedHosts:   []string{},
+		},
+		{
+			name: "config file",
+			configFile: `api:
+  host: 0.0.0.0
+  port: 8038
+  allowed_origins: ["https://dashboard.example.com", "http://localhost:3000"]
+  allowed_hosts:
+    - agent1.example.com
+`,
+			wantAllowedOrigins: []string{"https://dashboard.example.com", "http://localhost:3000"},
+			wantAllowedHosts:   []string{"agent1.example.com"},
+		},
+		{
+			name: "environment variables",
+			env: map[string]string{
+				AgentAPIAllowedOrigins: "*",
+				AgentAPIAllowedHosts:   "agent1.example.com agent1",
+			},
+			wantAllowedOrigins: []string{"*"},
+			wantAllowedHosts:   []string{"agent1.example.com", "agent1"},
+		},
+		{
+			name:              "origin with path",
+			env:               map[string]string{AgentAPIAllowedOrigins: "https://dashboard.example.com/app"},
+			wantErrorContains: `invalid api_allowed_origins value "https://dashboard.example.com/app"`,
+		},
+		{
+			name:              "origin without scheme",
+			env:               map[string]string{AgentAPIAllowedOrigins: "dashboard.example.com"},
+			wantErrorContains: `invalid api_allowed_origins value "dashboard.example.com"`,
+		},
+		{
+			name:              "host with port",
+			env:               map[string]string{AgentAPIAllowedHosts: "agent1.example.com:8038"},
+			wantErrorContains: `invalid api_allowed_hosts value "agent1.example.com:8038"`,
+		},
+		{
+			name:              "host with scheme",
+			env:               map[string]string{AgentAPIAllowedHosts: "https://agent1.example.com"},
+			wantErrorContains: `invalid api_allowed_hosts value "https://agent1.example.com"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			configFile := filepath.Join(curDir, tempCfgFile)
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.configFile), 0o600))
+			defer func() { require.NoError(t, os.Remove(configFile)) }()
+
+			dynamicConfigFile := filepath.Join(curDir, tempDynamicCfgFile)
+			require.NoError(t, os.WriteFile(dynamicConfigFile, []byte{}, 0o600))
+			defer func() { require.NoError(t, os.Remove(dynamicConfigFile)) }()
+
+			cleanEnv(t, tempCfgFile, dynamicConfigFile, false)
+			for key, value := range tc.env {
+				setEnvVariable(t, EnvPrefix, key, value)
+			}
+			RegisterFlags()
+
+			config, err := GetConfig("1234")
+			if tc.wantErrorContains != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrorContains)
+				return
+			}
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.wantAllowedOrigins, config.AgentAPI.AllowedOrigins)
+			assert.ElementsMatch(t, tc.wantAllowedHosts, config.AgentAPI.AllowedHosts)
 		})
 	}
 }
