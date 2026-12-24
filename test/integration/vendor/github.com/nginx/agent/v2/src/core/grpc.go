@@ -26,24 +26,31 @@ func CreateGrpcClients(ctx context.Context, loadedConfig *config.Config) (client
 	}
 
 	grpcDialOptions := setDialOptions(loadedConfig)
-	secureMetricsDialOpts, err := sdkGRPC.SecureDialOptions(
+	tlsOptions, err := loadedConfig.TLS.TLSOptions()
+	if err != nil {
+		log.Fatalf("Failed to load gRPC TLS options: %v", err)
+	}
+
+	secureMetricsDialOpts, err := sdkGRPC.SecureDialOptionsWithTLSOptions(
 		loadedConfig.TLS.Enable,
 		loadedConfig.TLS.Cert,
 		loadedConfig.TLS.Key,
 		loadedConfig.TLS.Ca,
 		loadedConfig.Server.Metrics,
-		loadedConfig.TLS.SkipVerify)
+		loadedConfig.TLS.SkipVerify,
+		tlsOptions)
 	if err != nil {
 		log.Fatalf("Failed to load secure metric gRPC dial options: %v", err)
 	}
 
-	secureCmdDialOpts, err := sdkGRPC.SecureDialOptions(
+	secureCmdDialOpts, err := sdkGRPC.SecureDialOptionsWithTLSOptions(
 		loadedConfig.TLS.Enable,
 		loadedConfig.TLS.Cert,
 		loadedConfig.TLS.Key,
 		loadedConfig.TLS.Ca,
 		loadedConfig.Server.Command,
-		loadedConfig.TLS.SkipVerify)
+		loadedConfig.TLS.SkipVerify,
+		tlsOptions)
 	if err != nil {
 		log.Fatalf("Failed to load secure command gRPC dial options: %v", err)
 	}

@@ -134,6 +134,11 @@ type TLSConfig struct {
 	Key        string `mapstructure:"key" yaml:"-"`
 	Ca         string `mapstructure:"ca" yaml:"-"`
 	SkipVerify bool   `mapstructure:"skip_verify" yaml:"-"`
+	// MinVersion is the minimum TLS version, "1.2" or "1.3".
+	MinVersion string `mapstructure:"min_version" yaml:"-"`
+	// CurvePreferences restricts the key exchange groups offered. Empty means
+	// the Go defaults. Go ignores the order; the list is an allow-list only.
+	CurvePreferences []string `mapstructure:"curve_preferences" yaml:"-"`
 }
 
 // Nginx settings

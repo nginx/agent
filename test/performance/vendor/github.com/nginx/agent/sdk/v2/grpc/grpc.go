@@ -26,6 +26,7 @@ import (
 
 	"github.com/nginx/agent/sdk/v2/interceptors"
 	"github.com/nginx/agent/sdk/v2/proto"
+	"github.com/nginx/agent/sdk/v2/tlsutil"
 )
 
 type clientAuth struct {
@@ -81,10 +82,17 @@ func NewGrpcConnectionWithContext(ctx context.Context, server string, dialOption
 
 // SecureDialOptions returns dialOptions with tls support
 func SecureDialOptions(tlsEnabled bool, certPath string, keyPath string, caPath string, serverName string, skipVerify bool) (grpc.DialOption, error) {
+	return SecureDialOptionsWithTLSOptions(tlsEnabled, certPath, keyPath, caPath, serverName, skipVerify, tlsutil.Options{})
+}
+
+// SecureDialOptionsWithTLSOptions returns dialOptions with tls support. tlsOptions
+// sets the minimum TLS version and the allowed key exchange groups; its zero
+// value keeps the Go defaults, which is the same as SecureDialOptions.
+func SecureDialOptionsWithTLSOptions(tlsEnabled bool, certPath string, keyPath string, caPath string, serverName string, skipVerify bool, tlsOptions tlsutil.Options) (grpc.DialOption, error) {
 	if !tlsEnabled {
 		return grpc.WithTransportCredentials(insecure.NewCredentials()), nil
 	}
-	transCreds, err := getTransportCredentials(certPath, keyPath, caPath, serverName, skipVerify)
+	transCreds, err := getTransportCredentials(certPath, keyPath, caPath, serverName, skipVerify, tlsOptions)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure tls: %w", err)
 	}
@@ -130,12 +138,13 @@ func GetCommandChannel(client proto.CommanderClient) (proto.Commander_CommandCha
 	return client.CommandChannel(ctx, GetCallOptions()...)
 }
 
-func getTransportCredentials(certPath string, keyPath string, caPath string, serverName string, skipVerify bool) (credentials.TransportCredentials, error) {
+func getTransportCredentials(certPath string, keyPath string, caPath string, serverName string, skipVerify bool, tlsOptions tlsutil.Options) (credentials.TransportCredentials, error) {
 	tlsConfig := &tls.Config{
 		// note: ServerName is ignored if InsecureSkipVerify is true
 		ServerName:         serverName,
 		InsecureSkipVerify: skipVerify,
 	}
+	tlsOptions.Apply(tlsConfig)
 
 	err := appendRootCAs(tlsConfig, caPath)
 	if err != nil {

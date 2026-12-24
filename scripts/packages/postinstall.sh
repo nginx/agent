@@ -267,6 +267,14 @@ tls:
   # controls whether the server certificate chain and host name are verified.
   # for production use, see instructions for configuring TLS
   skip_verify: true
+  # minimum TLS version for connections to the control plane: "1.2" (default) or "1.3"
+  # min_version: "1.3"
+  # key exchange groups allowed for connections to the control plane; empty uses the
+  # Go defaults, which already offer the post-quantum hybrid X25519MLKEM768 with TLS 1.3.
+  # supported: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519,
+  # CurveP256, CurveP384, CurveP521. the order is ignored: the list only restricts which
+  # groups are allowed. listing only ML-KEM groups requires min_version "1.3".
+  # curve_preferences: [X25519MLKEM768, SecP384r1MLKEM1024]
 log:
   # set log level (panic, fatal, error, info, debug, trace; default "info")
   level: info
@@ -277,6 +285,14 @@ nginx:
   # path of NGINX logs to exclude
   exclude_logs: ""
   socket: "unix:/var/run/nginx-agent/nginx.sock"
+  # NGINX Plus API client settings
+  # api:
+  #   url: "https://127.0.0.1:8443/api"
+  #   tls:
+  #     ca: /etc/nginx-agent/nginx-api-ca.pem
+  #     # same values as tls.min_version and tls.curve_preferences above
+  #     min_version: "1.3"
+  #     curve_preferences: [X25519MLKEM768]
 
 dataplane:
   status:
