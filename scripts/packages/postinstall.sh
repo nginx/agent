@@ -299,6 +299,13 @@ config_dirs: "/etc/nginx:/usr/local/etc/nginx:/usr/share/nginx/modules:/etc/nms"
 api:
   # default port for NGINX Agent API, this is for the server configuration of the REST API
   port: 8081
+  # browser origins (scheme://host[:port]) allowed to call the API cross-origin.
+  # empty (default) allows none; "*" allows all.
+  # allowed_origins: ["https://dashboard.example.com"]
+  # host names clients use in the Host header, in addition to localhost and IP addresses.
+  # requests with other host names are rejected (protects against DNS rebinding).
+  # needed when the API listens on a non-loopback address and is called by host name.
+  # allowed_hosts: ["agent1.example.com"]
 EOF
     printf "PostInstall: Updating file permissions for nginx-agent.conf to 0640\n"
     chmod 0640 "${BSD_HIER}"/etc/nginx-agent/nginx-agent.conf

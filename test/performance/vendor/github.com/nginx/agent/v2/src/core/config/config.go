@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -240,6 +241,10 @@ func GetConfig(clientId string) (*Config, error) {
 	}
 	config.Server.Target = fmt.Sprintf("%s:%d", config.Server.Host, config.Server.GrpcPort)
 
+	if err := validateAgentAPI(config.AgentAPI); err != nil {
+		return nil, err
+	}
+
 	log.Tracef("Agent config, %v", config)
 	return config, nil
 }
@@ -394,11 +399,34 @@ func getMetricsBackOff() Backoff {
 
 func getAgentAPI() AgentAPI {
 	return AgentAPI{
-		Host: Viper.GetString(AgentAPIHost),
-		Port: Viper.GetInt(AgentAPIPort),
-		Cert: Viper.GetString(AgentAPICert),
-		Key:  Viper.GetString(AgentAPIKey),
+		Host:           Viper.GetString(AgentAPIHost),
+		Port:           Viper.GetInt(AgentAPIPort),
+		Cert:           Viper.GetString(AgentAPICert),
+		Key:            Viper.GetString(AgentAPIKey),
+		AllowedOrigins: Viper.GetStringSlice(AgentAPIAllowedOrigins),
+		AllowedHosts:   Viper.GetStringSlice(AgentAPIAllowedHosts),
 	}
+}
+
+func validateAgentAPI(api AgentAPI) error {
+	for _, origin := range api.AllowedOrigins {
+		if origin == "*" {
+			continue
+		}
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return fmt.Errorf("invalid %s value %q: expected \"*\" or an origin such as https://example.com:8443",
+				AgentAPIAllowedOrigins, origin)
+		}
+	}
+	for _, host := range api.AllowedHosts {
+		if host == "" || strings.ContainsAny(host, "/:@ ") {
+			return fmt.Errorf("invalid %s value %q: expected a host name without scheme or port, such as agent.example.com",
+				AgentAPIAllowedHosts, host)
+		}
+	}
+	return nil
 }
 
 func getTLS() TLSConfig {

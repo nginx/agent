@@ -158,10 +158,12 @@ const (
 	// viper keys used in config
 	APIKey = "api"
 
-	AgentAPIHost = APIKey + agent_config.KeyDelimiter + "host"
-	AgentAPIPort = APIKey + agent_config.KeyDelimiter + "port"
-	AgentAPICert = APIKey + agent_config.KeyDelimiter + "cert"
-	AgentAPIKey  = APIKey + agent_config.KeyDelimiter + "key"
+	AgentAPIHost           = APIKey + agent_config.KeyDelimiter + "host"
+	AgentAPIPort           = APIKey + agent_config.KeyDelimiter + "port"
+	AgentAPICert           = APIKey + agent_config.KeyDelimiter + "cert"
+	AgentAPIKey            = APIKey + agent_config.KeyDelimiter + "key"
+	AgentAPIAllowedOrigins = APIKey + agent_config.KeyDelimiter + "allowed_origins"
+	AgentAPIAllowedHosts   = APIKey + agent_config.KeyDelimiter + "allowed_hosts"
 
 	// viper keys used in config
 	TlsKey = "tls"
@@ -284,6 +286,14 @@ var (
 			Name:         AgentAPIKey,
 			Usage:        "The key used by the Agent API.",
 			DefaultValue: "",
+		},
+		&StringSliceFlag{
+			Name:  AgentAPIAllowedOrigins,
+			Usage: "A comma-separated list of browser origins (scheme://host[:port]) allowed to make cross-origin requests to the Agent API. Empty allows none; \"*\" allows all.",
+		},
+		&StringSliceFlag{
+			Name:  AgentAPIAllowedHosts,
+			Usage: "A comma-separated list of host names accepted in the Host header of Agent API requests, in addition to localhost and IP addresses.",
 		},
 		&StringFlag{
 			Name:         DynamicConfigPathKey,

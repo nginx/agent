@@ -119,6 +119,12 @@ type AgentAPI struct {
 	Port int    `mapstructure:"port" yaml:"-"`
 	Cert string `mapstructure:"cert" yaml:"-"`
 	Key  string `mapstructure:"key" yaml:"-"`
+	// AllowedOrigins lists the browser origins (scheme://host[:port]) allowed to
+	// make cross-origin requests. Empty allows none; "*" allows all.
+	AllowedOrigins []string `mapstructure:"allowed_origins" yaml:"-"`
+	// AllowedHosts lists the host names accepted in the Host header, in addition
+	// to localhost and IP addresses.
+	AllowedHosts []string `mapstructure:"allowed_hosts" yaml:"-"`
 }
 
 // LogConfig for logging
