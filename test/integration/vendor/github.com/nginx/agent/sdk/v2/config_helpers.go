@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,8 @@ const (
 	httpClientTimeout         = 1 * time.Second
 	httpPrefix                = "http://"
 	httpsPrefix               = "https://"
+	// certFingerprintAlgorithm is the hash used for SslCertificate.Fingerprint.
+	certFingerprintAlgorithm = "SHA-256"
 )
 
 var readLock = sync.Mutex{}
@@ -388,7 +391,7 @@ func updateNginxConfigWithCert(
 			OcspUrl:                seenCerts[file].IssuingCertificateURL,
 			SubjectKeyIdentifier:   convertToHexFormat(hex.EncodeToString(seenCerts[file].SubjectKeyId)),
 			Fingerprint:            convertToHexFormat(hex.EncodeToString(fingerprint[:])),
-			FingerprintAlgorithm:   seenCerts[file].SignatureAlgorithm.String(),
+			FingerprintAlgorithm:   certFingerprintAlgorithm,
 			Version:                int64(seenCerts[file].Version),
 			AuthorityKeyIdentifier: convertToHexFormat(hex.EncodeToString(seenCerts[file].AuthorityKeyId)),
 		}
@@ -403,6 +406,19 @@ func updateNginxConfigWithCert(
 		// we want the meta information, but skip putting the files into the aux contents
 		return nil
 	}
+
+	hasPrivateKey, err := fileContainsPrivateKey(file)
+	if err != nil {
+		return fmt.Errorf("configs: could not read cert(%s): %w", file, err)
+	}
+	if hasPrivateKey {
+		// The file is left out of the directory map as well, so the management
+		// plane never treats it as a managed file and never overwrites or deletes it.
+		log.Warnf("certs: %s contains a private key, not including in aux payloads; "+
+			"keep certificates and private keys in separate files to manage them from the management plane", file)
+		return nil
+	}
+
 	if err := directoryMap.appendFile(filepath.Dir(file), info); err != nil {
 		return err
 	}
@@ -412,6 +428,27 @@ func updateNginxConfigWithCert(
 	}
 
 	return nil
+}
+
+// fileContainsPrivateKey reports whether the file holds a PEM block whose type
+// contains "PRIVATE KEY", e.g. "PRIVATE KEY", "RSA PRIVATE KEY",
+// "EC PRIVATE KEY" or "ENCRYPTED PRIVATE KEY".
+func fileContainsPrivateKey(file string) (bool, error) {
+	contents, err := os.ReadFile(file)
+	if err != nil {
+		return false, err
+	}
+
+	for {
+		var block *pem.Block
+		block, contents = pem.Decode(contents)
+		if block == nil {
+			return false, nil
+		}
+		if strings.Contains(block.Type, "PRIVATE KEY") {
+			return true, nil
+		}
+	}
 }
 
 func contains(s []string, str string) bool {
