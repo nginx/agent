@@ -62,18 +62,10 @@ jobs:
           tenant-id: ${{ secrets.AZ_KEYVAULT_TENANT_ID }}
           vault-name: ${{ secrets.AZ_KEYVAULT_COMMON }}
 
-      - name: Check Go version
-        id: get-go-version
-        run: |
-          echo "Reading from go.mod"
-          GO_VERSION=$(grep -E "^toolchain " go.mod | awk -F' ' '{print $2}' | tr -d 'go')
-          echo "Found $GO_VERSION"
-          echo "go-version=$GO_VERSION" >> $GITHUB_OUTPUT
-
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ steps.get-go-version.outputs.go-version }}
+          go-version-file: 'go.mod'
           check-latest: true
           cache: true
 

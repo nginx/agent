@@ -1,6 +1,6 @@
 module github.com/nginx/agent/v3
 
-go 1.26.9
+go 1.27.0
 
 toolchain go1.27.5
 
