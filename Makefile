@@ -1,5 +1,5 @@
 # Go parameters
-GO_VERSION ?= $(shell cat go.mod | grep toolchain | sed 's/toolchain //; s/go//')
+GO_VERSION ?= $(shell sed -n 's/^go //p; s/^toolchain go//p' go.mod | tail -n 1)
 GOCMD	= go
 GOBUILD	= $(GOCMD) build
 GOTEST	= $(GOCMD) test
